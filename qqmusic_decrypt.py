@@ -23,30 +23,23 @@ from __future__ import annotations
 
 import argparse
 import base64
-import glob
-import json
 import logging
 import math
 import os
-import plistlib
 import re
-import shutil
-import ssl
 import struct
 import subprocess
 import sys
 import time
-import traceback
-import urllib.error
-import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
-try:
-    import sqlite3
-except ImportError:  # Windows embeddable Python 可能不带 sqlite3
-    sqlite3 = None
+# 启动优化：以下模块改为「用到时才导入」，缩短冷启动（尤其 --simple 模式）：
+#   json / ssl / urllib.request / urllib.error  仅联网（API / 下载）时加载
+#   plistlib  仅读取 macOS 凭据时加载
+#   sqlite3   仅读取歌曲数据库（iMusic 缓存 / Win 凭据）时加载
+#   configparser / winreg / ctypes  仅 Windows 凭据与缓存路径时加载
 
 IS_WINDOWS = (sys.platform == "win32") or (os.name == "nt")
 if IS_WINDOWS:
@@ -56,13 +49,6 @@ if IS_WINDOWS:
             _stream.reconfigure(encoding="utf-8", errors="replace")
         except Exception:  # noqa: BLE001
             pass
-    import ctypes
-    from ctypes import wintypes  # noqa: F401  (ctypes 不会自动暴露 wintypes 子模块)
-    import configparser
-    try:
-        import winreg
-    except ImportError:
-        winreg = None
 
 # ----------------------------------------------------------------------------
 # 平台常量（自动检测；--platform 可覆盖）
@@ -190,6 +176,10 @@ def win_cache_root() -> Optional[str]:
     """Windows 客户端缓存根目录（注册表 CACHEPATH，回退默认盘符扫描）。"""
     if not IS_WINDOWS:
         return None
+    try:
+        import winreg
+    except ImportError:  # 非 Windows 下不会有 winreg，兜底
+        winreg = None
     if winreg is not None:
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
@@ -708,6 +698,7 @@ def tool_path(name: str) -> Optional[str]:
                           file=sys.stderr)
                 if ok:
                     return cand
+    import shutil
     return shutil.which(name)
 
 
@@ -741,6 +732,8 @@ class Credentials:
 
 
 def _resolve_nskeyed(o, objects: list, depth: int = 0):
+    import plistlib
+
     if depth > 10:
         return None
     if isinstance(o, plistlib.UID):
@@ -753,6 +746,8 @@ def _resolve_nskeyed(o, objects: list, depth: int = 0):
 
 
 def load_macos_credentials(prefs_path: Optional[str] = None) -> Credentials:
+    import plistlib
+
     path = prefs_path or DEFAULT_PREFS
     if not os.path.exists(path):
         path = CONTAINER_PREFS
@@ -785,6 +780,8 @@ _WIN_PROCESS_NAMES = ("QQMusic.exe", "WeChatAppEx.exe", "qmbrowser.exe")
 
 
 def _win_read_uin(ini_path: Optional[str] = None) -> str:
+    import configparser
+
     path = ini_path or WIN_CONFIG_INI
     if not os.path.exists(path):
         raise QmcError(f"未找到 QQ 音乐配置: {path}（请登录客户端或 --uin/--authst 指定）")
@@ -800,6 +797,8 @@ def _win_memory_authst_candidates() -> List[str]:
     """在运行中的客户端进程内存里搜 authst（只读，不落盘）。"""
     if not IS_WINDOWS:
         raise QmcError("仅 Windows 支持内存凭据扫描")
+    import ctypes
+    import ctypes.wintypes  # noqa: F401  让 ctypes.wintypes.* 可用
 
     PROCESS_QUERY_INFORMATION = 0x0400
     PROCESS_VM_READ = 0x0010
@@ -943,6 +942,9 @@ def _proxy_config() -> dict:
 
 def _urlopen(req: urllib.request.Request, timeout: int = 60):
     global _warned_ssl
+    import ssl
+    import urllib.error
+    import urllib.request
 
     def _opener(verify: bool):
         ctx = ssl.create_default_context() if verify else ssl._create_unverified_context()
@@ -970,6 +972,9 @@ def _urlopen(req: urllib.request.Request, timeout: int = 60):
 
 
 def _http_post_json(url: str, body: dict, retries: int = 3) -> dict:
+    import json
+    import urllib.request
+
     req = urllib.request.Request(
         url,
         data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
@@ -1002,6 +1007,8 @@ def _http_post_json(url: str, body: dict, retries: int = 3) -> dict:
 def fetch_url_bytes(url: str, referer: str = "https://y.qq.com/",
                     retries: int = 3) -> bytes:
     """下载 URL 内容；对 IncompleteRead/连接中断做重试（每次退避 1.5s）。"""
+    import urllib.request
+
     last: Optional[Exception] = None
     for attempt in range(retries):
         try:
@@ -1032,6 +1039,8 @@ def musicu(creds: Credentials, module: str, method: str, param: dict,
 
 
 def call_get_evkey(creds: Credentials, filename: str, songmid: str) -> dict:
+    import urllib.error
+
     body = {
         "comm": _api_comm(creds),
         "req_1": {
@@ -1120,6 +1129,8 @@ def resolve_download_urls(info: dict) -> List[str]:
 
 def fetch_audio_from_urls(info: dict) -> bytes:
     """逐个候选 URL 下载，取第一个非空且像音频的内容（单 URL 内部已重试）。"""
+    import urllib.error
+
     last_err: Optional[Exception] = None
     for url in resolve_download_urls(info):
         try:
@@ -1149,7 +1160,9 @@ class SongMeta:
 
 class SongDb:
     def __init__(self, db_path: str):
-        if sqlite3 is None:
+        try:
+            import sqlite3
+        except ImportError:  # Windows embeddable Python 可能不带 sqlite3
             raise QmcError("当前 Python 环境缺少 sqlite3 模块，无法读取歌曲数据库")
         self.conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
         self._cache: Dict[int, Optional[SongMeta]] = {}
@@ -1299,6 +1312,8 @@ def strip_musicex_footer(data: bytes) -> bytes:
 
 def download_song_bytes(ctx: BatchContext, song: dict, qualities: Sequence[str]):
     """按音质顺序尝试加密/普通下载，返回 (audio_bytes, ext, quality)。"""
+    import urllib.error
+
     mid = song.get("mid") or ""
     if not mid:
         raise QmcError("歌曲缺少 mid")
