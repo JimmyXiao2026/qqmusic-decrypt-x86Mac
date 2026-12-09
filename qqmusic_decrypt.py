@@ -431,19 +431,97 @@ def _rot8(v: int, i: int) -> int:
     return ((v << r) | (v >> r)) & 0xFF
 
 
+# 流密码的密钥流只由「位置」决定（与数据无关），因此可以预展开成表，
+# 再用整型大数异或一次性完成，避免逐字节的 Python 循环（原实现约 4~12 MB/s）。
+_MAX_IDX = 0x7FFF
+
+
+def _period_stream(head: bytes, cycle: bytes, offset: int, n: int) -> bytes:
+    """把 offset 起、长度 n 的确定性密钥流展开。
+
+    head 覆盖 o=0..0x7FFF；cycle 覆盖 o=0x8000..0xFFFF（长度 0x7FFF），
+    此后与 cycle 同周期（原始实现里 `if o > 0x7FFF: o %= 0x7FFF` 的效果）。"""
+    if n <= 0:
+        return b""
+    out: List[bytes] = []
+    o = offset
+    remain = n
+    if o <= _MAX_IDX:
+        take = min(remain, _MAX_IDX + 1 - o)
+        out.append(head[o:o + take])
+        o += take
+        remain -= take
+    if remain:
+        L = len(cycle)
+        idx = (o - (_MAX_IDX + 1)) % L
+        rot = cycle[idx:] + cycle[:idx]
+        reps = (remain + L - 1) // L
+        out.append((rot * reps)[:remain])
+    return b"".join(out)
+
+
+def _xor_inplace(buf: bytearray, stream: bytes) -> None:
+    """buf ^= stream（等长），整型大数异或，比逐字节循环快一到两个数量级。"""
+    n = len(buf)
+    if not n:
+        return
+    buf[:] = (int.from_bytes(buf, "big") ^ int.from_bytes(stream, "big")).to_bytes(n, "big")
+
+
+# 分块异或的块大小：控制在几 MB，避免对上百 MB 文件生成同等大小的临时大整数
+_XOR_CHUNK = 4 * 1024 * 1024
+
+
+def _apply_periodic(buf: bytearray, head: bytes, cycle: bytes, offset: int) -> None:
+    """按位置密钥流原地解密（分块处理，内存占用可控）。"""
+    n = len(buf)
+    if not n:
+        return
+    if n <= _XOR_CHUNK:
+        _xor_inplace(buf, _period_stream(head, cycle, offset, n))
+        return
+    for start in range(0, n, _XOR_CHUNK):
+        end = min(start + _XOR_CHUNK, n)
+        seg = buf[start:end]
+        stream = _period_stream(head, cycle, offset + start, end - start)
+        buf[start:end] = (int.from_bytes(seg, "big")
+                          ^ int.from_bytes(stream, "big")).to_bytes(end - start, "big")
+
+
+_MAP_KS_CACHE: Dict[bytes, Tuple[bytes, bytes]] = {}
+
+
+def _map_keystream(key: bytes) -> Tuple[bytes, bytes]:
+    """按 key 生成 Map 密钥流的 head/cycle（结果按 key 缓存）。"""
+    got = _MAP_KS_CACHE.get(key)
+    if got is not None:
+        return got
+    nk = len(key)
+    P = _MAX_IDX
+
+    def val(o: int) -> int:
+        idx = (o * o + 71214) % nk
+        return _rot8(key[idx], idx & 0x7)
+
+    # 注意：原始实现是「位置先归约到 0..0x7FFF，再平方」，不是对原位置平方
+    tab = bytes(val(o) for o in range(P + 1))
+    pair = (tab, tab[1:P] + tab[:1])
+    if len(_MAP_KS_CACHE) >= 8:
+        _MAP_KS_CACHE.clear()
+    _MAP_KS_CACHE[key] = pair
+    return pair
+
+
 class MapCipher:
     def __init__(self, key: bytes):
         self.key = key
         self.n = len(key)
 
     def decrypt(self, buf: bytearray, offset: int) -> None:
-        key, n = self.key, self.n
-        for i in range(len(buf)):
-            o = offset + i
-            if o > 0x7FFF:
-                o %= 0x7FFF
-            idx = (o * o + 71214) % n
-            buf[i] ^= _rot8(key[idx], idx & 0x7)
+        if not buf:
+            return
+        head, cycle = _map_keystream(self.key)
+        _apply_periodic(buf, head, cycle, offset)
 
 
 class RC4Cipher:
@@ -480,6 +558,8 @@ class RC4Cipher:
         key = self.key
         i = 0
         total = len(buf)
+        if not total:
+            return
 
         # 首段 0x80 字节：直接查表
         if offset < FIRST_SEGMENT_SIZE:
@@ -491,7 +571,9 @@ class RC4Cipher:
                 offset += 1
                 i += 1
 
-        # 后续按 0x1400 分段：每段按 seg_id 丢弃若干字节再 PRGA
+        # 后续按 0x1400 分段：每段按 seg_id 丢弃若干字节再 PRGA。
+        # PRGA 状态串行、无法向量化，但可先把密钥流写进 bytearray，再整段异或，
+        # 省掉每字节一次 buf 下标读改写。
         while i < total:
             seg_id = offset // SEGMENT_SIZE
             seg_small = seg_id & 0x1FF
@@ -504,23 +586,39 @@ class RC4Cipher:
                 k = (s[j] + k) % n
                 s[j], s[k] = s[k], s[j]
             cnt = min(total - i, SEGMENT_SIZE - (offset % SEGMENT_SIZE))
+            ks = bytearray(cnt)
+            t = 0
             for _ in range(cnt):
                 j = (j + 1) % n
                 k = (s[j] + k) % n
                 s[j], s[k] = s[k], s[j]
-                buf[i] ^= s[(s[j] + s[k]) % n]
-                i += 1
-                offset += 1
+                ks[t] = s[(s[j] + s[k]) % n]
+                t += 1
+            buf[i:i + cnt] = (int.from_bytes(buf[i:i + cnt], "big")
+                              ^ int.from_bytes(ks, "big")).to_bytes(cnt, "big")
+            i += cnt
+            offset += cnt
+
+
+_STATIC_KS: Optional[Tuple[bytes, bytes]] = None
+
+
+def _static_keystream() -> Tuple[bytes, bytes]:
+    global _STATIC_KS
+    if _STATIC_KS is None:
+        box = STATIC_BOX
+        P = _MAX_IDX
+        tab = bytes(box[((o * o + 27) & 0xFF)] for o in range(P + 1))
+        _STATIC_KS = (tab, tab[1:P] + tab[:1])
+    return _STATIC_KS
 
 
 class StaticCipher:
     def decrypt(self, buf: bytearray, offset: int) -> None:
-        box = STATIC_BOX
-        for i in range(len(buf)):
-            o = offset + i
-            if o > 0x7FFF:
-                o %= 0x7FFF
-            buf[i] ^= box[(o * o + 27) & 0xFF]
+        if not buf:
+            return
+        head, cycle = _static_keystream()
+        _apply_periodic(buf, head, cycle, offset)
 
 
 def make_qmc2_cipher(key: bytes):
@@ -2592,6 +2690,10 @@ def run_simple_mode(opts: argparse.Namespace) -> int:
     src_dir = os.path.abspath(os.getcwd())
     out_dir = os.path.expanduser("~/Music/QQMusicDecrypted")
     opts.out_dir = out_dir
+    # simple 追求速度：默认跳过 ffprobe（每文件省一次子进程启动）。
+    # 想看时长可设环境变量 QQMUSIC_SIMPLE_FFPROBE=1
+    if os.environ.get("QQMUSIC_SIMPLE_FFPROBE") != "1":
+        opts.no_ffprobe = True
     try:
         probe_writable_dir(out_dir)
     except OSError as e:
