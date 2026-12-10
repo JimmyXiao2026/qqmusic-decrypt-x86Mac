@@ -1,0 +1,46 @@
+## ⚠️ 首次使用：必须先在终端里执行启动脚本
+
+打包的 `.app` 没有 Apple 签名，从网上下载后会被 Gatekeeper 判为“已损坏 / 无法验证开发者”，
+**双击是打不开的**。必须先做一次下面这步：
+
+1. 打开「终端」（Terminal）
+2. `cd` 到解压出来的目录
+3. 执行 `./Open-GUI.command`
+
+```bash
+cd ~/Downloads/qqmusic-decrypt-macos-x86_64      # 允许 Ogg 版是 -ogg 结尾的目录
+./Open-GUI.command
+```
+
+脚本会去掉隔离标记、补上可执行位，然后把界面打开。跑过这一次之后，以后就可以直接双击 `.app` 了。
+
+## 本版两个包，二选一
+
+| 下载 | 行为 | 适合 |
+|---|---|---|
+| `qqmusic-decrypt-macos-x86_64.zip` | **严格版**：不产出 Ogg。源是 Ogg 容器（`.mgg`/`.mgg0`/`.mgg1`/`.qmcogg`/`.qmc2`）时自动转 FLAC，格式列表里也没有 ogg / opus | 车机、剪辑软件、老播放器 |
+| `qqmusic-decrypt-macos-x86_64-ogg.zip` | **允许版**：Ogg 源原样输出 `.ogg`，格式列表里有 ogg / opus 可选 | 自己听、省体积 |
+
+两个包其余功能完全相同。程序名分别是 `QQMusicDecrypt-UI` 与 `QQMusicDecrypt-UI-Ogg`，
+靠文件名里的 `ogg` 判断走哪套策略；也可以用环境变量 `QQMUSIC_ALLOW_OGG=1` 临时放开限制。
+
+> 严格版把 Ogg 转 FLAC **不会提升音质**：Vorbis 是有损压缩，转无损只是换容器，体积会涨十几倍
+> （实测 3 秒 Ogg 约 9.8KB → FLAC 约 154KB）。转换失败的文件直接记 FAIL，绝不退回写 `.ogg`。
+> MP3 与 FLAC 源两种版本都是原样输出，不会转码。
+
+## 其他变化
+
+- 图形界面：目录 / 输出目录选择、输出格式下拉、写标签、包含子目录、进度条、当前文件名、彩色日志、完成统计、打开输出目录；
+- 解密核心提速：Static 11.8 → 224 MB/s、Map 5.1 → 223 MB/s、RC4 4.4 → 5.9 MB/s，80MB 的 mflac 端到端约 0.6 秒；
+- 启动更快：`.app` 用 onedir 打包，没有 onefile 的临时解压步骤；ffmpeg 以普通文件放在 `Contents/MacOS/bin/`；
+- 自带 ffmpeg / ffprobe（x86_64 静态构建），不需要系统安装任何东西，也不依赖 Homebrew。
+
+## 系统要求
+
+macOS Intel（x86_64），macOS 11 及以上。Apple Silicon 机器可通过 Rosetta 2 运行。
+
+## 校验
+
+```bash
+shasum -a 256 -c SHA256SUMS.txt
+```
