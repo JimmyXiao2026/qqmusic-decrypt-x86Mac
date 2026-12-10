@@ -253,7 +253,8 @@ qqmusic-decrypt-macos-x86_64/          （允许 Ogg 版目录名带 -ogg 后缀
 - 需要命令行版（`--simple` / 批量解密 / 歌单下载）时可直接跑源码：
   `python3 qqmusic_decrypt.py ...`；CI 仍会构建并自测 `qqmusic-decrypt-mac` 与
   `qqmusic-decrypt-mac-simple` 两个 console 二进制作为回归验证，但不放进发布包；
-- Win 包内置 Gyan ffmpeg 9.0 full_build（静态）；Mac 的 `bin/` 来自 Homebrew ffmpeg 8.1 及全部依赖 dylib；
+- Win 包内置 Gyan ffmpeg 9.0 full_build（静态）；Mac 的 `bin/` 是 evermeet.cx 的 x86_64 静态
+  ffmpeg/ffprobe（同样是静态链接，不再有 Homebrew dylib 依赖，体积也更小）；
 - 构建：Mac 的 UI 版用 `PyInstaller --onedir --windowed` 打成 `.app`（ffmpeg 不 `--add-binary`，
   由 CI 复制进 `Contents/MacOS/bin/`），构建脚本里两个 console 二进制仍用 `--onefile`；Win 用
   `qqmusic_decrypt_win.spec`（`FFMPEG_BIN` 环境变量指向 ffmpeg bin 目录）。

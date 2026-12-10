@@ -25,8 +25,40 @@ jobs:
       - name: Install PyInstaller
         run: pip install --quiet pyinstaller
 
-      - name: Install ffmpeg (Intel)
-        run: brew install ffmpeg
+      - name: Install ffmpeg (static Intel build, fallback brew)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p bin
+
+          # Homebrew 在 macos-15-intel runner 上反复卡在拉 bottle（曾卡 40 分钟），
+          # 优先用 evermeet.cx 的 x86_64 静态构建：单文件、无第三方 dylib 依赖，下载即用
+          use_static() {
+            local PAGE FF_ZIP FP_ZIP
+            PAGE="$(curl -fsSL --max-time 60 --retry 2 https://evermeet.cx/ffmpeg/)"
+            FF_ZIP="$(printf '%s' "$PAGE" | grep -oE 'ffmpeg-[0-9]+\.[0-9]+(\.[0-9]+)?\.zip' | head -1)"
+            FP_ZIP="$(printf '%s' "$PAGE" | grep -oE 'ffprobe-[0-9]+\.[0-9]+(\.[0-9]+)?\.zip' | head -1)"
+            FF_ZIP="${FF_ZIP:-ffmpeg-9.1.zip}"
+            FP_ZIP="${FP_ZIP:-ffprobe-9.1.zip}"
+            echo "ffmpeg zip=$FF_ZIP  ffprobe zip=$FP_ZIP"
+            curl -fsSL --max-time 240 --retry 2 -o /tmp/ffmpeg.zip "https://evermeet.cx/ffmpeg/$FF_ZIP"
+            curl -fsSL --max-time 240 --retry 2 -o /tmp/ffprobe.zip "https://evermeet.cx/ffmpeg/$FP_ZIP"
+            unzip -o -q /tmp/ffmpeg.zip -d bin
+            unzip -o -q /tmp/ffprobe.zip -d bin
+            chmod +x bin/ffmpeg bin/ffprobe
+            [ -x bin/ffmpeg ] && [ -x bin/ffprobe ]
+          }
+
+          if use_static; then
+            echo "静态 ffmpeg 就绪"
+          else
+            echo "静态下载失败，回退 Homebrew"
+            rm -f bin/ffmpeg bin/ffprobe
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
+          fi
+
+          file bin/ffmpeg bin/ffprobe || true
+          ls -la bin
 
       - name: Collect ffmpeg/ffprobe and dependency dylibs
         shell: bash
@@ -34,11 +66,15 @@ jobs:
           set -euo pipefail
           BIN=bin
           mkdir -p "$BIN"
-          FFMPEG="$(command -v ffmpeg)"
-          FFPROBE="$(command -v ffprobe)"
+          # 静态版已在 bin/ 里（上一步刚解压），否则找系统里的（例如改动回 brew 时）
+          FFMPEG="$PWD/$BIN/ffmpeg"
+          [ -x "$FFMPEG" ] || FFMPEG="$(command -v ffmpeg)"
+          FFPROBE="$PWD/$BIN/ffprobe"
+          [ -x "$FFPROBE" ] || FFPROBE="$(command -v ffprobe)"
           echo "ffmpeg=$FFMPEG  ffprobe=$FFPROBE"
-          cp -f "$FFMPEG" "$BIN/ffmpeg"
-          cp -f "$FFPROBE" "$BIN/ffprobe"
+          # 同文件 cp 会报错，统一经临时名中转
+          cp -f "$FFMPEG" "$BIN/ffmpeg.tmp" && mv -f "$BIN/ffmpeg.tmp" "$BIN/ffmpeg"
+          cp -f "$FFPROBE" "$BIN/ffprobe.tmp" && mv -f "$BIN/ffprobe.tmp" "$BIN/ffprobe"
           chmod +x "$BIN/ffmpeg" "$BIN/ffprobe"
 
           # 递归收集所有非系统依赖 dylib 到 bin/（文件一旦复制即存在，天然防循环）
