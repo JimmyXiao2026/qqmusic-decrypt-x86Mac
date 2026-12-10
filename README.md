@@ -95,7 +95,7 @@ python3 qqmusic_decrypt.py --convert --format mp3 song.wav song.m4a
 
 ### 图形界面（推荐给不想看终端的）
 
-双击包内 **`打开界面.command`**，会打开一个窗口（`qqmusic-decrypt-mac-ui.app`）：
+双击包内 **`Open-GUI.command`**，会打开一个窗口（`qqmusic-decrypt-mac-ui.app`）：
 
 - 「音乐目录」选要解密的文件夹，「输出目录」默认 `~/Music/QQMusicDecrypted`；
 - 可选输出格式（保持源格式 / FLAC / MP3 / M4A / OGG / Opus / WAV）、是否写标签、是否包含子目录；
@@ -210,7 +210,7 @@ qqmusic-decrypt-macos-x86_64/
 ├─ qqmusic-decrypt-mac                     ← 完整版（命令行）
 ├─ qqmusic-decrypt-mac-simple              ← 简化版（--simple）
 ├─ qqmusic-decrypt-mac-ui.app              ← 图形界面版
-├─ 打开界面.command  qqmusic-decrypt-simple.command  Start-Mac.command
+├─ Open-GUI.command  qqmusic-decrypt-simple.command  Start-Mac.command
 └─ README / TECHNICAL / DISCLAIMER / LICENSE
 ```
 

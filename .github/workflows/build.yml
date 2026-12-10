@@ -137,8 +137,8 @@ jobs:
           cp -R dist/qqmusic-decrypt-mac-ui.app "$REL/"
           # ffmpeg/ffprobe 与依赖 dylib 随包外置，程序会自动在自身同级或上层的 bin/ 里找
           cp -R bin "$REL/"
-          cp qqmusic-decrypt-simple.command Start-Mac.command 打开界面.command README.md DISCLAIMER.md TECHNICAL.md LICENSE "$REL/" 2>/dev/null || true
-          chmod +x "$REL/qqmusic-decrypt-mac" "$REL/qqmusic-decrypt-mac-simple" "$REL/qqmusic-decrypt-simple.command" "$REL/Start-Mac.command" "$REL/打开界面.command" "$REL/bin/ffmpeg" "$REL/bin/ffprobe" 2>/dev/null || true
+          cp qqmusic-decrypt-simple.command Start-Mac.command Open-GUI.command README.md DISCLAIMER.md TECHNICAL.md LICENSE "$REL/" 2>/dev/null || true
+          chmod +x "$REL/qqmusic-decrypt-mac" "$REL/qqmusic-decrypt-mac-simple" "$REL/qqmusic-decrypt-simple.command" "$REL/Start-Mac.command" "$REL/Open-GUI.command" "$REL/bin/ffmpeg" "$REL/bin/ffprobe" 2>/dev/null || true
           chmod +x "$REL/qqmusic-decrypt-mac-ui.app/Contents/MacOS/qqmusic-decrypt-mac-ui" 2>/dev/null || true
           cd release
           rm -f qqmusic-decrypt-macos-x86_64.zip
