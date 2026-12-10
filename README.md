@@ -225,6 +225,9 @@ chmod +x ~/Downloads/qqmusic-decrypt-macos-arm64/qqmusic-decrypt-mac
 - 有数据库元数据时：`<歌手> - <歌名>.<ogg|flac|mp3|m4a>`
 - 无元数据时：源文件 stem
 - 同名输出已存在 → 默认 SKIP；`--overwrite` 覆盖；扩展名由解密后真实签名决定（不盲信源后缀）
+- **歌单下载用 `title` 命名**（带 Live / 伴奏 / 和声伴奏 / Remaster 等版本标记）。`name` 是去掉标记的裸名，“我们在场”和“我们在场 (和声伴奏)”的 `name` 完全一样，只用它会互相覆盖。
+- **写入 `qqmusic_songmid` 指纹标签**：下载完成的文件带上歌曲 mid，重跑时读标签在**下载前**就判定“同一首”，一个字节都不下（flac / mp3 / m4a 实测可写可读；opus 落在 stream 标签，wav 会丢，这两种退回 PCM 比对）。
+- **同名不同版本自动另存**：`xxx.flac` 被另一版本占用时写 `xxx (2).flac`，绝不覆盖；老版本留下的无指纹文件在文件名有歧义时，下载后比对解码 PCM 的 MD5 确证，确证同曲会顺手补写指纹。
 
 ## Windows 兼容性（已实现，2026-08-18 实测）
 
