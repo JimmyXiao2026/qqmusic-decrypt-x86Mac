@@ -93,7 +93,7 @@ python3 qqmusic_decrypt.py --convert --format mp3 song.wav song.m4a
 
 > 简化版二进制与启动器已包含在 GitHub Releases 的 `qqmusic-decrypt-macos-x86_64.zip` 中。
 
-### 图形界面（两个版本，首次必须用终端执行一次启动脚本）
+### 图形界面（单个版本，首次必须用终端执行一次启动脚本）
 
 打包好的 `.app` 没有 Apple 签名，从网上下载后会被 Gatekeeper 标记为“已损坏 / 无法验证开发者”。
 **所以第一次必须先手动执行一次启动脚本，否则 `.app` 双击是打不开的，这不是可选步骤。**
@@ -107,12 +107,13 @@ python3 qqmusic_decrypt.py --convert --format mp3 song.wav song.m4a
 假设解压到了下载目录，完整命令就是：
 
 ```bash
-cd ~/Downloads/qqmusic-decrypt-macos-x86_64      # 允许 Ogg 版是 -ogg 结尾的目录
+cd ~/Downloads/qqmusic-decrypt-macos-x86_64
 ./Open-GUI.command
 ```
 
-脚本会去掉隔离标记、补上可执行位，然后打开界面。**跑过这一次之后，以后就可以直接双击 `.app` 了**，
-不用再进终端。
+脚本会做三件事：去掉隔离标记、把 `.app` **安装到「应用程序」文件夹**（`/Applications` 不可写时退回
+`~/Applications`）、打开界面。装好之后从启动台或「应用程序」里直接打开就行，解压目录可以整个删掉
+（界面第一次打开时会问你要不要顺手清掉）。
 
 窗口里能做的事：
 
@@ -120,8 +121,13 @@ cd ~/Downloads/qqmusic-decrypt-macos-x86_64      # 允许 Ogg 版是 -ogg 结尾
 - 「音乐目录」右侧的「QQ缓存」按钮一键跳到 QQ 音乐下载缓存目录
   （`~/Library/Containers/com.tencent.QQMusicMac/Data/Library/Application Support/QQMusicMac/iQmc`）；
 - 可选输出格式、是否写标签、是否包含子目录；
+- 「允许产出 Ogg / Opus」：默认**关闭**，Ogg 源一律转 FLAC；勾上才保留 `.ogg`/`.opus`；
+- 「转换完成后删除原文件」：默认**关闭**，勾上后每个成功的文件把源文件移进废纸篓（可恢复）；
 - 点「开始解密」后，进度条 + 当前文件名 + 逐条日志（绿色成功、红色失败）实时显示；
 - 解完点「打开输出目录」直接到文件夹。
+
+这两项设置随时在界面里改，**存在 `~/Library/Application Support/QQMusicDecrypt/config.json`**，下次启动保持。
+第一次打开界面会有个「初次使用」小窗，把这两项讲一遍并让你先勾好。
 
 **自动扫描 QQ 音乐缓存**：首次打开界面时，「音乐目录」会按这个顺序自动填好——
 命令行传入的路径 → `.app` 所在目录（且里面确实有受保护文件）→ QQ 音乐 iQmc 缓存目录 → 当前目录 → 家目录。
@@ -145,19 +151,22 @@ cd ~/Downloads/qqmusic-decrypt-macos-x86_64      # 允许 Ogg 版是 -ogg 结尾
 > 快捷键方式：在「终端」里拖入 `Open-GUI.command` 文件后回车，等价于执行它。
 > 源码运行则 `python3 qqmusic_decrypt.py --gui`。
 
-### 两个版本的区别（Ogg 输出策略）
+### Ogg 输出策略（一个版本，界面开关）
 
-| 包 | 行为 | 适合谁 |
+默认**不允许产出 Ogg / Opus**：源是 `.mgg`/`.mgg0`/`.mgg1`/`.qmcogg`/`.qmc2` 等 Ogg 容器时，
+自动转成 FLAC；格式下拉里也不会出现 ogg / opus。
+
+| 界面勾选 | Ogg / Opus 源 | 格式下拉 |
 |---|---|---|
-| `qqmusic-decrypt-macos-x86_64.zip` | **不允许产出 Ogg**：源是 `.mgg`/`.mgg0`/`.mgg1`/`.qmcogg`/`.qmc2` 等 Ogg 容器时，自动转成 FLAC；格式列表里也没有 ogg / opus | 播放器、车机、剪辑软件要兼容 |
-| `qqmusic-decrypt-macos-x86_64-ogg.zip` | **不做限制**：Ogg 源原样输出 `.ogg`，格式列表里也有 ogg / opus 可选 | 想保留原格式、省体积 |
+| 不勾（默认） | 转 FLAC | 只有 auto / flac / mp3 / m4a / wav |
+| 勾上「允许产出 Ogg / Opus」 | 原样输出 `.ogg` / `.opus` | 额外有 ogg / opus |
 
-其余功能完全相同。两个包的程序名不同（`QQMusicDecrypt-UI` / `QQMusicDecrypt-UI-Ogg`），
-程序靠文件名里的 `ogg` 判断走哪套策略，也可以用环境变量 `QQMUSIC_ALLOW_OGG=1` 临时放开限制。
+也可以用环境变量 `QQMUSIC_ALLOW_OGG=1`（或 `=0`）临时覆盖，只影响本次运行、不改设置。
+即使命令行显式 `--format ogg`，在不允许 Ogg 的设置下也会改为输出 FLAC。
 
-**关于严格版的取舍**：Ogg Vorbis 是有损压缩，转成 FLAC 只是换容器，音质一点不会提升，体积会翻十几倍
+**关于不开 Ogg 的取舍**：Ogg Vorbis 是有损压缩，转成 FLAC 只是换容器，音质一点不会提升，体积会翻十几倍
 （实测 3 秒的 Ogg 约 9.8KB → FLAC 约 154KB）。转换失败的文件会记为 FAIL，绝不会退回写成 `.ogg`。
-如果只是自己听、机器上播放器支持 Ogg，用允许 Ogg 的版本更划算。
+只想省体积、播放器又支持 Ogg 的话，勾上开关即可。
 
 ### macOS 打包版被 Gatekeeper 拦截的解决方法
 
@@ -189,7 +198,7 @@ chmod +x ~/Downloads/qqmusic-decrypt-macos-arm64/qqmusic-decrypt-mac
 | `--playlist TID` | 下载指定歌单（可重复） |
 | `--favorites` | 下载「我喜欢」 |
 | `--quality LIST` | 下载音质优先级，默认 `flac,320,192,128,m4a` |
-| `--format FMT` | 输出格式：`auto/flac/mp3/m4a/wav`；作用于下载与本地解密产物（内置 ffmpeg 转换）。严格版**不提供 ogg/opus**（源是 Ogg 容器时一律转 FLAC）；允许 Ogg 版额外提供 `ogg`/`opus` |
+| `--format FMT` | 输出格式：`auto/flac/mp3/m4a/wav`；作用于下载与本地解密产物（内置 ffmpeg 转换）。默认设置下**不提供 ogg/opus**（源是 Ogg 容器时一律转 FLAC，显式指定也会被改成 FLAC）；在界面勾选「允许产出 Ogg / Opus」后（或 `QQMUSIC_ALLOW_OGG=1`）才追加 `ogg`/`opus` |
 | `--convert` | 独立转换模式：把 paths 里的普通音频转为 `--format` 指定格式 |
 | `--limit N` | 本地模式最多处理 N 个文件；歌单模式每歌单最多 N 首 |
 | `--out-dir DIR` | 输出目录（默认 `~/Music/QQMusicDecrypted`；歌单按「歌单名/」分子目录） |
@@ -248,24 +257,22 @@ chmod +x ~/Downloads/qqmusic-decrypt-macos-arm64/qqmusic-decrypt-mac
 | 包 | 内容 | 大小 |
 |---|---|---|
 | `release/qqmusic-decrypt-macos-arm64.zip` | macOS arm64 单文件 + 文档 | 23.6MB |
-| `qqmusic-decrypt-macos-x86_64.zip`（Actions 自动构建） | macOS Intel **严格版**：自包含的 `QQMusicDecrypt-UI.app`（内含 ffmpeg）+ 启动器 + 文档 | ~65MB |
-| `qqmusic-decrypt-macos-x86_64-ogg.zip`（Actions 自动构建） | macOS Intel **允许 Ogg 版**：`QQMusicDecrypt-UI-Ogg.app` + 启动器 + 文档 | ~65MB |
+| `qqmusic-decrypt-macos-x86_64.zip`（Actions 自动构建） | macOS Intel：自包含的 `QQMusicDecrypt-UI.app`（内含 ffmpeg，Ogg 是否产出由界面开关决定）+ 启动器 + 文档 | ~65MB |
 | `release/qqmusic-decrypt-win64.zip` | Windows x64 单文件 exe + 文档 | 180MB |
 
-最新版（含 CI 自动构建的两个 macOS x86_64 包）请从 **GitHub Releases** 页下载，
-两个 zip 与 `SHA256SUMS.txt` 均为 release 资产。
+最新版请从 **GitHub Releases** 页下载：一个 zip 加 `SHA256SUMS.txt`。
 
 （校验和见 `release/SHA256SUMS.txt`）
 
 > ⚠️ **macOS 首次运行必须走终端**：`.app` 未签名，直接双击会被 Gatekeeper 拦下。
-> 请打开「终端」，`cd` 到解压目录，执行 `./Open-GUI.command`。这一步不能跳过，
-> 执行过一次之后才能直接双击 `.app`。详见上文“图形界面”。
+> 请打开「终端」，`cd` 到解压目录，执行 `./Open-GUI.command`（它会把 `.app` 装进「应用程序」）。
+> 这一步不能跳过。详见上文“图形界面”。
 
 解压后目录结构：
 
 ```
-qqmusic-decrypt-macos-x86_64/          （允许 Ogg 版目录名带 -ogg 后缀）
-├─ QQMusicDecrypt-UI.app    ← 双击即用；自带 ffmpeg（Contents/MacOS/bin/），可单独拷走
+qqmusic-decrypt-macos-x86_64/
+├─ QQMusicDecrypt-UI.app    ← 会被装进「应用程序」；自带 ffmpeg（Contents/MacOS/bin/），可单独拷走
 ├─ Open-GUI.command         ← 首次必须终端执行它（cd 到本目录后 ./Open-GUI.command）
 └─ README / TECHNICAL / DISCLAIMER / LICENSE
 ```

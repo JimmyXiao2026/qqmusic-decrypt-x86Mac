@@ -162,15 +162,11 @@ jobs:
           pyinstaller --onefile --console --clean \
             --name qqmusic-decrypt-mac-simple \
             qqmusic_decrypt.py
-          # 图形界面版（严格：不允许产出 Ogg）：进程名含 ui → 默认进 --gui
+          # 图形界面版（单一版本，是否产出 Ogg 由界面勾选项 + config.json 决定）
           # 用 onedir 打包成 .app：没有 onefile 的解压步骤（启动更快），
           # 且 sys.executable 指向 bundle 内真实路径，能正确找到 Contents/MacOS/bin 里的 ffmpeg
           pyinstaller --onedir --windowed --clean \
             --name QQMusicDecrypt-UI \
-            qqmusic_decrypt.py
-          # 图形界面版（允许 Ogg）：进程名含 ogg → ALLOW_OGG=True，保留 .ogg/.opus 输出
-          pyinstaller --onedir --windowed --clean \
-            --name QQMusicDecrypt-UI-Ogg \
             qqmusic_decrypt.py
           ls -la dist/
 
@@ -182,31 +178,29 @@ jobs:
           arch -x86_64 dist/qqmusic-decrypt-mac --self-test
           arch -x86_64 dist/qqmusic-decrypt-mac-simple --self-test
           # UI 版是 windowed 构建：--self-test 静默运行，只验退出码
-          STRICT_BIN="dist/QQMusicDecrypt-UI.app/Contents/MacOS/QQMusicDecrypt-UI"
-          OGG_BIN="dist/QQMusicDecrypt-UI-Ogg.app/Contents/MacOS/QQMusicDecrypt-UI-Ogg"
-          ls -la "$STRICT_BIN" "$OGG_BIN"
-          arch -x86_64 "$STRICT_BIN" --self-test
-          arch -x86_64 "$OGG_BIN" --self-test
+          UI_BIN="dist/QQMusicDecrypt-UI.app/Contents/MacOS/QQMusicDecrypt-UI"
+          ls -la "$UI_BIN"
+          arch -x86_64 "$UI_BIN" --self-test
+          arch -x86_64 "$UI_BIN" --version | head -1
           echo "---- ffmpeg 外置自检 ----"
           "$PWD/bin/ffmpeg" -version | head -1
           QQMUSIC_FFMPEG="$PWD/bin/ffmpeg" arch -x86_64 dist/qqmusic-decrypt-mac-simple --self-test
 
-      - name: Compare app bundles (tk must exist in both)
+      - name: Inspect app bundle (tk must exist)
         shell: bash
         run: |
           set -euo pipefail
-          for a in dist/QQMusicDecrypt-UI.app dist/QQMusicDecrypt-UI-Ogg.app; do
-            echo "==== $a ===="
-            du -sh "$a" "$a/Contents/Frameworks" "$a/Contents/MacOS" 2>/dev/null || true
-            echo "-- 文件数 --"
-            find "$a" -type f | wc -l
-            echo "-- tkinter / Tcl-Tk 运行时 --"
-            find "$a" \( -name '_tkinter*.so' -o -name 'libtk*' -o -name 'libtcl*' -o -name 'tcl*' \) -maxdepth 7 | head -12
-            find "$a" -name '*tkinter*' | grep -q . || { echo "缺 tkinter：$a"; exit 1; }
-            find "$a" \( -name 'libtk*' -o -name 'libtcl*' \) | grep -q . || { echo "缺 Tcl/Tk 库：$a"; exit 1; }
-          done
+          a=dist/QQMusicDecrypt-UI.app
+          echo "==== $a ===="
+          du -sh "$a" "$a/Contents/Frameworks" "$a/Contents/MacOS" 2>/dev/null || true
+          echo "-- 文件数 --"
+          find "$a" -type f | wc -l
+          echo "-- tkinter / Tcl-Tk 运行时 --"
+          find "$a" \( -name '_tkinter*.so' -o -name 'libtk*' -o -name 'libtcl*' -o -name 'tcl*' \) -maxdepth 7 | head -12
+          find "$a" -name '*tkinter*' | grep -q . || { echo "缺 tkinter：$a"; exit 1; }
+          find "$a" \( -name 'libtk*' -o -name 'libtcl*' \) | grep -q . || { echo "缺 Tcl/Tk 库：$a"; exit 1; }
 
-      - name: Package release zips (strict + allow-ogg)
+      - name: Package release zip (single app)
         shell: bash
         run: |
           set -euo pipefail
@@ -235,17 +229,15 @@ jobs:
             du -sh "$DEST"
           }
 
-          pack release/qqmusic-decrypt-macos-x86_64     QQMusicDecrypt-UI     "QQ音乐解密"
-          pack release/qqmusic-decrypt-macos-x86_64-ogg QQMusicDecrypt-UI-Ogg "QQ音乐解密（允许Ogg）"
+          pack release/qqmusic-decrypt-macos-x86_64 QQMusicDecrypt-UI "QQ音乐解密"
 
           cd release
           rm -f ./*.zip
           zip -qry qqmusic-decrypt-macos-x86_64.zip qqmusic-decrypt-macos-x86_64
-          zip -qry qqmusic-decrypt-macos-x86_64-ogg.zip qqmusic-decrypt-macos-x86_64-ogg
           ls -lh ./*.zip
           shasum -a 256 ./*.zip | tee SHA256SUMS.txt
 
-          # 断言 zip 内容：每个包恰好一个 .app、带启动脚本、bin/ 内 ffmpeg/ffprobe 齐备且可执行
+          # 断言 zip 内容：恰好一个 .app、带启动脚本、bin/ 内 ffmpeg/ffprobe 齐备且可执行
           for z in ./*.zip; do
             echo "======== $z ($(du -h "$z" | cut -f1)) ========"
             echo "顶层目录："; zipinfo -1 "$z" | sed 's|/.*||' | sort -u
@@ -255,6 +247,9 @@ jobs:
             zipinfo -1 "$z" | grep -q '/Open-GUI.command$'
             zipinfo -1 "$z" | grep -q 'Contents/MacOS/bin/ffmpeg$'
             zipinfo -1 "$z" | grep -q 'Contents/MacOS/bin/ffprobe$'
+            # 只能有一个 .app（合并版本，不再有 Ogg 版）
+            n_app=$(zipinfo -1 "$z" | grep -c '\.app/Contents/Info\.plist$' || true)
+            [ "$n_app" -eq 1 ]
             echo "-- 可执行位 --"
             zipinfo -l "$z" | grep -E 'Open-GUI\.command$|Contents/MacOS/bin/(ffmpeg|ffprobe)$|Contents/MacOS/[A-Za-z][A-Za-z0-9-]*$' | awk '{print $1, $NF}'
             echo "-- 主程序 --"
@@ -267,7 +262,6 @@ jobs:
           name: qqmusic-decrypt-macos-x86_64
           path: |
             release/qqmusic-decrypt-macos-x86_64.zip
-            release/qqmusic-decrypt-macos-x86_64-ogg.zip
             release/SHA256SUMS.txt
 
       - name: Publish release (only when release_tag is given)
@@ -288,6 +282,5 @@ jobs:
             --title "QQ音乐解密 macOS Intel $TAG" \
             --notes-file RELEASE_NOTES.md \
             release/qqmusic-decrypt-macos-x86_64.zip \
-            release/qqmusic-decrypt-macos-x86_64-ogg.zip \
             release/SHA256SUMS.txt
           gh release view "$TAG" --json tagName,assets --jq '.tagName, (.assets[] | "\(.name) \(.size)")'

@@ -136,16 +136,90 @@ DEFAULT_QUALITY = "flac,320,192,128,m4a"
 OGG_CONTAINER_EXTS = (".ogg", ".opus")
 
 
-def _detect_allow_ogg() -> bool:
-    """是否允许产出 Ogg。
+# ----------------------------------------------------------------------------
+# 用户设置（持久化到 config.json，界面上的勾选项与之一一对应）
+# ----------------------------------------------------------------------------
 
-    两个发行版靠进程名区分：文件名含 "ogg" 的（如 QQMusicDecrypt-UI-Ogg）允许产出
-    .ogg/.opus；不含的（QQMusicDecrypt-UI）一律转 FLAC。
-    也可用环境变量 QQMUSIC_ALLOW_OGG=1 临时放开。
-    """
-    if os.environ.get("QQMUSIC_ALLOW_OGG") == "1":
+
+def config_dir() -> str:
+    """设置文件所在目录（macOS: ~/Library/Application Support/QQMusicDecrypt）。"""
+    if IS_WINDOWS:
+        base = os.environ.get("APPDATA") or os.path.expanduser("~")
+        return os.path.join(base, "QQMusicDecrypt")
+    return os.path.expanduser("~/Library/Application Support/QQMusicDecrypt")
+
+
+def config_path() -> str:
+    return os.path.join(config_dir(), "config.json")
+
+
+CONFIG_DEFAULTS: Dict[str, Any] = {
+    "allow_ogg": False,        # 是否允许产出 .ogg/.opus（默认不允许，一律转 FLAC）
+    "delete_source": False,    # 转换成功后是否把原文件移进废纸篓
+    "first_run_done": False,   # 首次使用向导是否已展示
+}
+
+
+def load_config() -> Dict[str, Any]:
+    import json
+
+    cfg = dict(CONFIG_DEFAULTS)
+    try:
+        with open(config_path(), "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            for k in CONFIG_DEFAULTS:
+                if k in data:
+                    cfg[k] = bool(data[k])
+    except (OSError, ValueError):
+        pass  # 没设置文件 / 文件损坏 → 用默认值，不影响启动
+    return cfg
+
+
+def save_config(cfg: Dict[str, Any]) -> bool:
+    import json
+
+    try:
+        os.makedirs(config_dir(), exist_ok=True)
+        with open(config_path(), "w", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
         return True
-    return "ogg" in os.path.basename(sys.argv[0] or "").lower()
+    except OSError as e:
+        logging.warning("保存设置失败: %s", e)
+        return False
+
+
+CONFIG = load_config()
+
+
+def config_get(key: str, default: Any = None) -> Any:
+    return CONFIG.get(key, default)
+
+
+def config_set(key: str, value: Any) -> None:
+    CONFIG[key] = value
+    save_config(CONFIG)
+
+
+def _detect_allow_ogg() -> bool:
+    """是否允许产出 Ogg/Opus。
+
+    只有一个发行版了：默认不允许（Ogg 兼容性差，Ogg 源一律转 FLAC），
+    由界面上的「允许产出 Ogg / Opus」勾选项控制，设置存 config.json。
+    环境变量 QQMUSIC_ALLOW_OGG=1/0 可临时覆盖（不写设置）。
+    """
+    env = os.environ.get("QQMUSIC_ALLOW_OGG")
+    if env is not None:
+        return env.strip().lower() not in ("", "0", "false", "no", "off")
+    return bool(CONFIG.get("allow_ogg", False))
+
+
+def set_allow_ogg(flag: bool, persist: bool = True) -> None:
+    """切换是否允许 Ogg（默认同时写设置文件）。"""
+    global ALLOW_OGG
+    ALLOW_OGG = bool(flag)
+    if persist:
+        config_set("allow_ogg", ALLOW_OGG)
 
 
 ALLOW_OGG = _detect_allow_ogg()
@@ -164,11 +238,18 @@ CONVERT_ARGS = {
     "m4a": ["-codec:a", "aac", "-b:a", "256k"],
     "wav": ["-codec:a", "pcm_s16le"],
 }
-if ALLOW_OGG:
-    OUTPUT_FORMATS["ogg"] = "Vorbis q5"
-    OUTPUT_FORMATS["opus"] = "Opus 192kbps"
-    CONVERT_ARGS["ogg"] = ["-codec:a", "libvorbis", "-q:a", "5"]
-    CONVERT_ARGS["opus"] = ["-codec:a", "libopus", "-b:a", "192k"]
+# ogg/opus 始终注册（内部转换要用），界面下拉里默认不显示，见 visible_formats()
+OUTPUT_FORMATS["ogg"] = "Vorbis q5"
+OUTPUT_FORMATS["opus"] = "Opus 192kbps"
+CONVERT_ARGS["ogg"] = ["-codec:a", "libvorbis", "-q:a", "5"]
+CONVERT_ARGS["opus"] = ["-codec:a", "libopus", "-b:a", "192k"]
+
+
+def visible_formats() -> Dict[str, str]:
+    """界面上可选的目标格式：不允许 Ogg 时不列出 ogg / opus。"""
+    if ALLOW_OGG:
+        return dict(OUTPUT_FORMATS)
+    return {k: v for k, v in OUTPUT_FORMATS.items() if k not in ("ogg", "opus")}
 
 if IS_WINDOWS:
     DEFAULT_DB = ""
@@ -1797,6 +1878,9 @@ def save_audio_with_conversion(audio: bytes, folder: Path, stem: str,
     但源是 Ogg 容器时不允许落盘 Ogg，转换失败直接抛错（见 OGG_CONTAINER_EXTS）。
     """
     final_ext = _dotless(src_ext if (not want_ext or want_ext == "auto") else want_ext)
+    if final_ext in ("ogg", "opus") and not ALLOW_OGG:
+        # 设置里不允许产出 Ogg：即使调用方显式要求 ogg/opus，也一律转 FLAC
+        final_ext = "flac"
     out_path = folder / f"{stem}.{final_ext}"
     if final_ext == _dotless(src_ext):
         out_path.write_bytes(audio)
@@ -2106,7 +2190,10 @@ def process_file(path: str, ctx: BatchContext, idx: int, total: int) -> Result:
             raise QmcError(f"期望无损文件却得到 MP3 签名（{out_ext}），可能用错 ekey")
 
         want_ext = str(getattr(opts, "out_format", "auto") or "auto")
-        # 严格版：Ogg 容器（Vorbis/Opus）兼容性差，不产出 .ogg/.opus，统一转 FLAC
+        # 不允许产出 Ogg 时：显式选了 ogg/opus 也改产 FLAC
+        if want_ext in ("ogg", "opus") and not ALLOW_OGG:
+            want_ext = "flac"
+        # Ogg 容器（Vorbis/Opus）兼容性差，不产出 .ogg/.opus，统一转 FLAC
         if want_ext == "auto" and out_ext in OGG_CONTAINER_EXTS and not ALLOW_OGG:
             want_ext = "flac"
         final_ext = _dotless(out_ext if want_ext == "auto" else want_ext)
@@ -2418,6 +2505,67 @@ def run_self_test() -> None:
             assert resolve_download_path(legacy, stem, "flac", song_a, True, audio_a)[1] == "overwrite"
         print("  同名不同版本判定（指纹标签 + PCM 比对）: OK")
 
+    # 12) 设置文件读写 + Ogg 开关联动
+    _cfg_backup = dict(CONFIG)
+    try:
+        config_set("allow_ogg", True)
+        set_allow_ogg(True)
+        assert CONFIG["allow_ogg"] is True
+        assert ALLOW_OGG is True
+        assert load_config()["allow_ogg"] is True, "设置没有落盘"
+        assert "ogg" in visible_formats() and "opus" in visible_formats()
+        set_allow_ogg(False)
+        assert ALLOW_OGG is False
+        assert "ogg" not in visible_formats(), "不允许 Ogg 时下拉里不该有 ogg"
+        assert save_config(CONFIG) is True
+        print("  设置读写 / Ogg 开关: OK")
+    finally:
+        # 还原成自测前的设置，别把用户的勾选改掉
+        CONFIG.clear()
+        CONFIG.update(_cfg_backup)
+        set_allow_ogg(bool(_cfg_backup.get("allow_ogg", False)), persist=False)
+        save_config(CONFIG)
+
+    # 13) 「删除原文件」与安装残留清理的落盘逻辑
+    import tempfile as _tf
+
+    with _tf.TemporaryDirectory() as _td:
+        _p = Path(_td)
+        _src = _p / "a.mflac"
+        _src.write_bytes(b"x")
+        _out = _p / "a.flac"
+        _out.write_bytes(b"y")
+        # 没勾选 → 不动
+        assert remove_source_after_ok(str(_src), str(_out), False) is None
+        assert _src.exists()
+        # 输出就是源本身 → 不动（防误删）
+        assert remove_source_after_ok(str(_src), str(_src), True) is None
+        assert _src.exists()
+        # 勾选 + 输出不同 → 移进废纸篓
+        _tb = os.path.join(os.path.expanduser("~"), ".Trash")
+        _before = set(os.listdir(_tb)) if os.path.isdir(_tb) else set()
+        _moved = remove_source_after_ok(str(_src), str(_out), True)
+        assert _moved == str(_src) and not _src.exists(), "勾选后应删掉原文件"
+        # 清掉自测本身塞进废纸篓的样本（只删本次新增的，不碰用户已有文件）
+        if os.path.isdir(_tb):
+            for _n in set(os.listdir(_tb)) - _before:
+                try:
+                    os.remove(os.path.join(_tb, _n))
+                except OSError:
+                    pass
+
+        # 安装残留识别：只认已知文件，别的不碰
+        _inst = _p / "inst"
+        _inst.mkdir()
+        for _n in ("README.md", "Open-GUI.command", "SHA256SUMS.txt", "我的歌.mflac"):
+            (_inst / _n).write_bytes(b"z")
+        (_inst / "QQMusicDecrypt-UI.app").mkdir()
+        _got = {os.path.basename(x) for x in install_leftovers(str(_inst))}
+        assert _got == {"README.md", "Open-GUI.command", "SHA256SUMS.txt",
+                        "QQMusicDecrypt-UI.app"}, _got
+        assert "我的歌.mflac" not in _got, "数据库/音频文件绝不能被当成残留"
+        print("  删除原文件 / 安装残留识别: OK")
+
     print("== 全部自测通过 ==")
 
 
@@ -2571,6 +2719,9 @@ def download_playlist_songs(ctx: BatchContext, tid: int, default_name: str,
                     continue
             audio, ext, quality = download_song_bytes(ctx, song, qualities)
             want_ext = str(getattr(opts, "out_format", "auto") or "auto")
+            # 不允许产出 Ogg：显式选了 ogg/opus 也改产 FLAC
+            if want_ext in ("ogg", "opus") and not ALLOW_OGG:
+                want_ext = "flac"
             final_ext = _dotless(ext if want_ext == "auto" else want_ext)
             # ② 下载后再精确判定一次（老文件字节比对 + 同名不同版本自动加序号）
             out_path, state = resolve_download_path(
@@ -2915,13 +3066,18 @@ class InteractiveCli:
                     log_info(f"日志路径变更为 {init_logging(self.opts.log_file)}")
                     print(f"  日志文件: {LOG_FILE}")
             elif ans == "8":
+                fmts = visible_formats()
                 print("  可选格式: " + ", ".join(
-                    f"{k}({v})" for k, v in OUTPUT_FORMATS.items()))
+                    f"{k}({v})" for k, v in fmts.items()))
                 cur = self.ask(f"下载输出格式 [{self.opts.out_format}]: ",
                                self.opts.out_format)
-                if cur.strip().lower() in OUTPUT_FORMATS:
+                if cur.strip().lower() in fmts:
                     self.opts.out_format = cur.strip().lower()
-                    print(f"  输出格式: {OUTPUT_FORMATS[self.opts.out_format]}")
+                    print(f"  输出格式: {fmts[self.opts.out_format]}")
+                elif cur.strip().lower() in ("ogg", "opus"):
+                    print("[错误] 当前设置不允许产出 Ogg / Opus"
+                          "（界面勾选「允许产出 Ogg」可放开）")
+                    self.opts.out_format = "flac"
                 else:
                     print("[错误] 格式无效")
 
@@ -2953,13 +3109,17 @@ class InteractiveCli:
 
     def do_format_quick(self):
         """主菜单直达：选择下载/解密输出格式。"""
+        fmts = visible_formats()
         print("  可选格式: " + ", ".join(
-            f"{k}({v})" for k, v in OUTPUT_FORMATS.items()))
+            f"{k}({v})" for k, v in fmts.items()))
         cur = self.ask(f"输出格式 [{self.opts.out_format}]: ",
                        self.opts.out_format)
-        if cur and cur.strip().lower() in OUTPUT_FORMATS:
+        if cur and cur.strip().lower() in fmts:
             self.opts.out_format = cur.strip().lower()
-            print(f"  输出格式: {OUTPUT_FORMATS[self.opts.out_format]}")
+            print(f"  输出格式: {fmts[self.opts.out_format]}")
+        elif cur and cur.strip().lower() in ("ogg", "opus"):
+            print("[错误] 当前设置不允许产出 Ogg / Opus"
+                  "（界面勾选「允许产出 Ogg」可放开）")
         else:
             print("[错误] 格式无效")
 
@@ -3134,7 +3294,7 @@ def run_simple_mode(opts: argparse.Namespace) -> int:
 # 版本 / 自动更新 / 遗留文件清理
 # ----------------------------------------------------------------------------
 
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 GITHUB_REPO = "JimmyXiao2026/qqmusic-decrypt-x86Mac"
 RELEASE_LATEST_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASE_PAGE = f"https://github.com/{GITHUB_REPO}/releases/latest"
@@ -3211,9 +3371,8 @@ def fetch_latest_release(timeout: int = 8) -> Optional[Dict[str, object]]:
 
 
 def pick_update_asset(assets: Dict[str, str]) -> Tuple[str, str]:
-    """挑当前版本对应的 zip：允许 Ogg 版优先否则严格版，最后退到任意 zip。"""
-    order = (["qqmusic-decrypt-macos-x86_64-ogg.zip"] if ALLOW_OGG else []) + \
-            ["qqmusic-decrypt-macos-x86_64.zip"]
+    """挑更新包 zip：只有一个发行包，按名字优先，最后退到任意 zip。"""
+    order = ["qqmusic-decrypt-macos-x86_64.zip"]
     for name in order:
         if name in assets:
             return name, assets[name]
@@ -3280,6 +3439,56 @@ def move_to_trash(path: str) -> bool:
         return True
     except OSError:
         return False
+
+
+def remove_source_after_ok(src: str, out: str, enabled: bool) -> Optional[str]:
+    """按设置「转换完成后删除原文件」把源文件移进废纸篓。
+
+    返回实际移走的路径；没删（未勾选 / 源已不存在 / 输出就是源本身 / 移动失败）返回 None。
+    """
+    if not enabled or not src:
+        return None
+    if out and os.path.abspath(out) == os.path.abspath(src):
+        return None
+    if not os.path.isfile(src):
+        return None
+    return src if move_to_trash(src) else None
+
+
+def install_source_file() -> str:
+    """记录「用户是从哪个解压目录点开 .command 的」，供首次运行时清理安装残留。"""
+    return os.path.join(config_dir(), "install_source.txt")
+
+
+def read_install_source() -> str:
+    try:
+        with open(install_source_file(), "r", encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def clear_install_source() -> None:
+    p = install_source_file()
+    if os.path.exists(p):
+        move_to_trash(p)
+
+
+def install_leftovers(src_dir: str) -> List[str]:
+    """解压目录里可以安全清掉的安装文件（只认已知名字/类型，别的一个都不碰）。"""
+    known = {"readme.md", "disclaimer.md", "technical.md", "license",
+             "sha256sums.txt", "__macosx"}
+    out: List[str] = []
+    try:
+        entries = sorted(os.listdir(src_dir))
+    except OSError:
+        return out
+    for name in entries:
+        low = name.lower()
+        p = os.path.join(src_dir, name)
+        if low in known or low.endswith(".command") or low.endswith(".app"):
+            out.append(p)
+    return out
 
 
 def cleanup_legacy_binaries(dry_run: bool = False) -> List[str]:
@@ -3385,9 +3594,9 @@ def run_gui(opts: argparse.Namespace) -> int:
     start_dir = _gui_default_src(opts)
 
     root = tk.Tk()
-    root.title("QQ 音乐解密" + ("（允许 Ogg）" if ALLOW_OGG else ""))
-    root.geometry("780x620")
-    root.minsize(700, 540)
+    root.title("QQ 音乐解密")
+    root.geometry("800x660")
+    root.minsize(720, 580)
 
     style = ttk.Style()
     try:
@@ -3399,11 +3608,13 @@ def run_gui(opts: argparse.Namespace) -> int:
     _init_out = os.path.abspath(os.path.expanduser(
         str(getattr(opts, "out_dir", "") or DEFAULT_OUT_DIR)))
     out_var = tk.StringVar(value=_init_out)
-    fmt_var = tk.StringVar(value=OUTPUT_FORMATS.get(
+    fmt_var = tk.StringVar(value=visible_formats().get(
         str(getattr(opts, "out_format", "auto") or "auto"),
         OUTPUT_FORMATS["auto"]))
     tag_var = tk.BooleanVar(value=True)
     rec_var = tk.BooleanVar(value=False)
+    ogg_var = tk.BooleanVar(value=bool(config_get("allow_ogg", False)))
+    del_src_var = tk.BooleanVar(value=bool(config_get("delete_source", False)))
     status_var = tk.StringVar(value="选择音乐目录后点「开始解密」")
 
     frame = ttk.Frame(root, padding=14)
@@ -3456,15 +3667,42 @@ def run_gui(opts: argparse.Namespace) -> int:
     opt = ttk.Frame(frame)
     opt.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(8, 2))
     ttk.Label(opt, text="输出格式").pack(side="left")
+    _fmts = visible_formats()
     fmt_box = ttk.Combobox(opt, textvariable=fmt_var, width=14, state="readonly",
-                           values=[OUTPUT_FORMATS[k] for k in OUTPUT_FORMATS])
+                           values=[_fmts[k] for k in _fmts])
     fmt_box.pack(side="left", padx=(6, 18))
     ttk.Checkbutton(opt, text="写入标签", variable=tag_var).pack(side="left", padx=(0, 18))
     ttk.Checkbutton(opt, text="包含子目录", variable=rec_var).pack(side="left")
 
+    # 设置行：两项都即时生效并写进设置文件，下次打开保持
+    pref = ttk.Frame(frame)
+    pref.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(0, 2))
+
+    def toggle_ogg() -> None:
+        set_allow_ogg(bool(ogg_var.get()))
+        fmts = visible_formats()
+        labels = [fmts[k] for k in fmts]
+        fmt_box.configure(values=labels)
+        if fmt_var.get() not in labels:
+            fmt_var.set(fmts["auto"])
+        status_var.set("已允许产出 Ogg / Opus" if ALLOW_OGG
+                       else "不允许产出 Ogg：Ogg / Opus 源一律转 FLAC")
+
+    ttk.Checkbutton(pref, text="允许产出 Ogg / Opus（兼容性差，默认关闭）",
+                    variable=ogg_var, command=toggle_ogg).pack(side="left")
+
+    def toggle_del_src() -> None:
+        config_set("delete_source", bool(del_src_var.get()))
+        status_var.set("转换成功后会删除原文件（移进废纸篓）" if del_src_var.get()
+                       else "保留原文件")
+
+    ttk.Checkbutton(pref, text="转换完成后删除原文件（移进废纸篓）",
+                    variable=del_src_var, command=toggle_del_src
+                    ).pack(side="left", padx=(18, 0))
+
     # 按钮行
     bar = ttk.Frame(frame)
-    bar.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(10, 6))
+    bar.grid(row=4, column=0, columnspan=3, sticky="ew", pady=(10, 6))
     start_btn = ttk.Button(bar, text="开始解密")
     start_btn.pack(side="left")
 
@@ -3485,14 +3723,14 @@ def run_gui(opts: argparse.Namespace) -> int:
 
     # 进度
     prog = ttk.Progressbar(frame, mode="determinate", maximum=100)
-    prog.grid(row=4, column=0, columnspan=3, sticky="ew", pady=(4, 2))
+    prog.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(4, 2))
     status = ttk.Label(frame, textvariable=status_var)
-    status.grid(row=5, column=0, columnspan=3, sticky="w")
+    status.grid(row=6, column=0, columnspan=3, sticky="w")
 
     # 日志
     log_frame = ttk.Frame(frame)
-    log_frame.grid(row=6, column=0, columnspan=3, sticky="nsew", pady=(8, 0))
-    frame.rowconfigure(6, weight=1)
+    log_frame.grid(row=7, column=0, columnspan=3, sticky="nsew", pady=(8, 0))
+    frame.rowconfigure(7, weight=1)
     log_frame.columnconfigure(0, weight=1)
     log_frame.rowconfigure(0, weight=1)
     txt = tk.Text(log_frame, height=14, wrap="none", state="disabled",
@@ -3515,6 +3753,89 @@ def run_gui(opts: argparse.Namespace) -> int:
         txt.insert("end", line + "\n", tag or ())
         txt.configure(state="disabled")
         txt.see("end")
+
+    # ---- 首次运行：问要不要删掉解压出来的安装文件，然后显示初次使用向导 ----
+    def ask_clean_installer() -> None:
+        src = read_install_source()
+        if not src:
+            return
+        if not os.path.isdir(src):
+            clear_install_source()
+            return
+        if os.path.abspath(src) == os.path.abspath(_app_location_dir()):
+            return  # 就在这个目录里跑（还没装到「应用程序」），不能删自己
+        items = install_leftovers(src)
+        if not items:
+            clear_install_source()
+            return
+        listing = "\n".join("  " + os.path.basename(p) for p in items[:8])
+        if len(items) > 8:
+            listing += f"\n  ……共 {len(items)} 项"
+        if messagebox.askyesno(
+                "删除安装文件",
+                "程序已经装进「应用程序」了，解压出来的这些东西还要留着吗？\n\n"
+                f"{src}\n{listing}\n\n"
+                "选「是」全部移进废纸篓（随时可以恢复），选「否」留着。"):
+            moved = 0
+            for p in items:
+                if move_to_trash(p):
+                    moved += 1
+            ui_log(f"已把 {moved} 个安装文件移进废纸篓", "dim")
+            try:
+                if not os.listdir(src):
+                    move_to_trash(src)
+                    ui_log(f"空目录也一并移入废纸篓：{src}", "dim")
+            except OSError:
+                pass
+        else:
+            ui_log(f"保留安装文件：{src}", "dim")
+        clear_install_source()
+
+    def show_first_run() -> None:
+        if config_get("first_run_done", False):
+            return
+        dlg = tk.Toplevel(root)
+        dlg.title("初次使用")
+        dlg.transient(root)
+        dlg.resizable(False, False)
+        body = ttk.Frame(dlg, padding=18)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text="欢迎使用 QQ 音乐解密",
+                  font=("Helvetica", 15, "bold")).pack(anchor="w")
+        ttk.Label(body, justify="left", wraplength=470,
+                  text=("程序已安装到「应用程序」，以后从启动台或「应用程序」里"
+                        "直接打开就行。\n\n"
+                        "在 QQ 音乐里下载过的歌，选好目录点「开始解密」，"
+                        "就能拿到能正常播放的文件。\n\n"
+                        "下面两项随时可以在主界面改。")
+                  ).pack(anchor="w", pady=(10, 10))
+        ogg2 = tk.BooleanVar(value=bool(ogg_var.get()))
+        del2 = tk.BooleanVar(value=bool(del_src_var.get()))
+        ttk.Checkbutton(body, text="允许产出 Ogg / Opus（默认关闭，兼容性差）",
+                        variable=ogg2).pack(anchor="w", pady=2)
+        ttk.Checkbutton(body, text="转换完成后删除原文件（移进废纸篓）",
+                        variable=del2).pack(anchor="w", pady=2)
+
+        def done() -> None:
+            if bool(ogg2.get()) != bool(ogg_var.get()):
+                ogg_var.set(bool(ogg2.get()))
+                toggle_ogg()
+            if bool(del2.get()) != bool(del_src_var.get()):
+                del_src_var.set(bool(del2.get()))
+                toggle_del_src()
+            config_set("first_run_done", True)
+            dlg.grab_release()
+            dlg.destroy()
+            root.focus_force()
+
+        ttk.Button(body, text="开始使用", command=done).pack(anchor="e", pady=(16, 0))
+        dlg.protocol("WM_DELETE_WINDOW", done)
+        dlg.update_idletasks()
+        x = root.winfo_rootx() + (root.winfo_width() - dlg.winfo_width()) // 2
+        y = root.winfo_rooty() + (root.winfo_height() - dlg.winfo_height()) // 3
+        dlg.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        dlg.grab_set()
+        dlg.focus_force()
 
     class _QWriter:
         """把 print 的每一行送进 UI 队列。"""
@@ -3551,7 +3872,7 @@ def run_gui(opts: argparse.Namespace) -> int:
             messagebox.showwarning("打开失败", str(e))
 
     def worker(src_dir: str, out_dir: str, recursive: bool,
-               fmt_key: str, want_tag: bool) -> None:
+               fmt_key: str, want_tag: bool, del_src: bool = False) -> None:
         o = copy.copy(opts)
         o.out_dir = out_dir
         o.recursive = recursive
@@ -3576,6 +3897,15 @@ def run_gui(opts: argparse.Namespace) -> int:
                     r = process_file(f, ctx, i, len(files))
                     if r.status == "ok":
                         ok += 1
+                        # 设置里勾了「转换完成后删除原文件」：成功后把源文件移进废纸篓
+                        if del_src and os.path.abspath(r.output or "") != os.path.abspath(f):
+                            gone = remove_source_after_ok(f, r.output, True)
+                            if gone:
+                                msg_q.put(("log", f"  已删除原文件 {os.path.basename(gone)}", "dim"))
+                            else:
+                                msg_q.put(("log",
+                                           f"  原文件删除失败（已保留）{os.path.basename(f)}",
+                                           "dim"))
                     elif r.status == "skip":
                         skip += 1
                     elif r.status == "fail":
@@ -3613,9 +3943,14 @@ def run_gui(opts: argparse.Namespace) -> int:
         txt.configure(state="disabled")
         ui_log(f"输入目录: {src_dir}", "dim")
         ui_log(f"输出目录: {out_dir}", "dim")
+        if del_src_var.get():
+            ui_log("设置：转换成功后删除原文件（移进废纸篓）", "dim")
+        if not ALLOW_OGG:
+            ui_log("设置：不产出 Ogg / Opus，遇 Ogg 源转 FLAC", "dim")
         status_var.set("正在扫描…")
         threading.Thread(target=worker,
-                         args=(src_dir, out_dir, rec_var.get(), fmt_key, tag_var.get()),
+                         args=(src_dir, out_dir, rec_var.get(), fmt_key,
+                               tag_var.get(), bool(del_src_var.get())),
                          daemon=True).start()
 
     start_btn.configure(command=start)
@@ -3779,6 +4114,16 @@ def run_gui(opts: argparse.Namespace) -> int:
 
     root.protocol("WM_DELETE_WINDOW", on_close)
     root.after(80, poll)
+
+    def first_time_flow() -> None:
+        """先问是否删安装文件，再显示初次使用向导（都只做一次）。"""
+        try:
+            ask_clean_installer()
+            show_first_run()
+        except Exception as e:  # noqa: BLE001  向导失败不能拖死主窗口
+            log_warning(f"首次使用流程异常（忽略）: {e}")
+
+    root.after(250, first_time_flow)
     # 冒烟测试/自动化用：设置 QQMUSIC_GUI_AUTOSTART=1 时自动开始
     if os.environ.get("QQMUSIC_GUI_AUTOSTART") == "1":
         root.after(300, start)
@@ -3829,7 +4174,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
              f"is_windows={IS_WINDOWS} log={log_path}")
     if opts.version:
         print(f"qqmusic-decrypt {APP_VERSION}"
-              + ("（允许 Ogg）" if ALLOW_OGG else ""))
+              + ("（允许 Ogg）" if ALLOW_OGG else "（不产出 Ogg）"))
         return 0
     if opts.self_test:
         run_self_test()

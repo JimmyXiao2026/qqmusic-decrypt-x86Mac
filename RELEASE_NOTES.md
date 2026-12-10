@@ -8,25 +8,35 @@
 3. 执行 `./Open-GUI.command`
 
 ```bash
-cd ~/Downloads/qqmusic-decrypt-macos-x86_64      # 允许 Ogg 版是 -ogg 结尾的目录
+cd ~/Downloads/qqmusic-decrypt-macos-x86_64
 ./Open-GUI.command
 ```
 
-脚本会去掉隔离标记、补上可执行位，然后把界面打开。跑过这一次之后，以后就可以直接双击 `.app` 了。
+脚本会去掉隔离标记、补上可执行位，**把 `.app` 安装到「应用程序」文件夹**，然后把界面打开。
+装好之后从启动台或「应用程序」里直接打开就行，解压目录可以整个删掉（界面第一次打开时会问你删不删）。
 
-## 本版两个包，二选一
+## 只有一个包，两个开关
 
-| 下载 | 行为 | 适合 |
+| 开关（界面里勾选，随时能改） | 默认 | 作用 |
 |---|---|---|
-| `qqmusic-decrypt-macos-x86_64.zip` | **严格版**：不产出 Ogg。源是 Ogg 容器（`.mgg`/`.mgg0`/`.mgg1`/`.qmcogg`/`.qmc2`）时自动转 FLAC，格式列表里也没有 ogg / opus | 车机、剪辑软件、老播放器 |
-| `qqmusic-decrypt-macos-x86_64-ogg.zip` | **允许版**：Ogg 源原样输出 `.ogg`，格式列表里有 ogg / opus 可选 | 自己听、省体积 |
+| 允许产出 Ogg / Opus | 关 | 关闭时 Ogg 容器（`.mgg`/`.mgg0`/`.mgg1`/`.qmcogg`/`.qmc2`）一律转 FLAC，格式下拉里也没有 ogg/opus；打开后原样输出 `.ogg`/`.opus` |
+| 转换完成后删除原文件 | 关 | 打开后每个成功的文件把源文件移进废纸篓（可恢复） |
 
-两个包其余功能完全相同。程序名分别是 `QQMusicDecrypt-UI` 与 `QQMusicDecrypt-UI-Ogg`，
-靠文件名里的 `ogg` 判断走哪套策略；也可以用环境变量 `QQMUSIC_ALLOW_OGG=1` 临时放开限制。
+两项都存在 `~/Library/Application Support/QQMusicDecrypt/config.json`，下次启动保持；
+第一次打开界面会有「初次使用」小窗把这两项讲一遍。也可以用环境变量 `QQMUSIC_ALLOW_OGG=1` 临时覆盖。
 
-> 严格版把 Ogg 转 FLAC **不会提升音质**：Vorbis 是有损压缩，转无损只是换容器，体积会涨十几倍
+> 把 Ogg 转 FLAC **不会提升音质**：Vorbis 是有损压缩，转无损只是换容器，体积会涨十几倍
 > （实测 3 秒 Ogg 约 9.8KB → FLAC 约 154KB）。转换失败的文件直接记 FAIL，绝不退回写 `.ogg`。
-> MP3 与 FLAC 源两种版本都是原样输出，不会转码。
+> MP3 与 FLAC 源默认原样输出，不会转码。
+
+## v1.4.0 变更
+
+- **启动脚本自动安装**：`Open-GUI.command` 现在会把 `.app` 装进「应用程序」（`/Applications` 不可写时退回 `~/Applications`），用临时名整体替换，不会留下半个 `.app`。装完直接打开界面，以后从启动台/「应用程序」打开即可。
+- **合并成一个包**：不再分「严格版 / 允许 Ogg 版」。是否产出 Ogg 变成界面开关，所有功能只有一个 `QQMusicDecrypt-UI.app`，Releases 只有一个 zip。
+- **两个界面开关**（都写在 `~/Library/Application Support/QQMusicDecrypt/config.json`，随时可改、重启保持）：
+  「允许产出 Ogg / Opus」默认关（Ogg 源一律转 FLAC，下拉里不列 ogg/opus）；「转换完成后删除原文件」默认关（成功后把源文件移进废纸篓）。
+- **初次使用向导**：安装后第一次打开界面，先问要不要把解压出来的安装文件移进废纸篓（只认 `.app`、`.command`、`README/TECHNICAL/DISCLAIMER/LICENSE/SHA256SUMS.txt`，音乐文件绝对不碰），再显示一个说明窗，把上面两项讲一遍并让你先勾好。
+- 剩余版本号文字（窗口标题、`--version`）跟着设置走，不再靠文件名判断。
 
 ## v1.3.0 新增
 
