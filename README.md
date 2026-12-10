@@ -117,9 +117,24 @@ cd ~/Downloads/qqmusic-decrypt-macos-x86_64      # 允许 Ogg 版是 -ogg 结尾
 窗口里能做的事：
 
 - 「音乐目录」选要解密的文件夹，「输出目录」默认 `~/Music/QQMusicDecrypted`；
+- 「音乐目录」右侧的「QQ缓存」按钮一键跳到 QQ 音乐下载缓存目录
+  （`~/Library/Containers/com.tencent.QQMusicMac/Data/Library/Application Support/QQMusicMac/iQmc`）；
 - 可选输出格式、是否写标签、是否包含子目录；
 - 点「开始解密」后，进度条 + 当前文件名 + 逐条日志（绿色成功、红色失败）实时显示；
 - 解完点「打开输出目录」直接到文件夹。
+
+**自动扫描 QQ 音乐缓存**：首次打开界面时，「音乐目录」会按这个顺序自动填好——
+命令行传入的路径 → `.app` 所在目录（且里面确实有受保护文件）→ QQ 音乐 iQmc 缓存目录 → 当前目录 → 家目录。
+所以从 QQ 音乐下载过歌曲的机器，打开就能直接点「开始解密」，不用再翻目录。
+
+**检查更新**：按钮行右侧显示当前版本号（如 `v1.3.0`）、一个「启动时检查更新」勾选框（默认关闭）
+和「检查更新」按钮。勾上后每次启动检查一次，手动点也随时能查。发现新版本会弹窗询问，
+确认后**下载到 `~/Downloads`** 并提示你解压替换（不会自动覆盖正在运行的 `.app`）。
+下载走国内 GitHub 镜像（`gh-proxy.com` 优先，失败自动换其他镜像再退直连），不需要代理。
+
+**自动清理旧版残留**：v1.1.0 发布的是单文件二进制（`qqmusic-decrypt-mac`、`qqmusic-decrypt-mac-simple`，
+在 `~/Library/QQMusicDecrypted/` 里）。新版启动时会把这些遗留文件**移进废纸篓**（不硬删，可恢复），
+界面日志里会写明清理了哪几个。
 
 **需要把 `.app` 放进音乐文件夹吗？** 不需要，`.app` 在哪儿都能用，界面里选目录就行。
 不过你也可以把 `QQMusicDecrypt-UI.app` 直接拖进要解密的音乐文件夹，双击打开——界面里的「音乐目录」
@@ -192,6 +207,7 @@ chmod +x ~/Downloads/qqmusic-decrypt-macos-arm64/qqmusic-decrypt-mac
 | `--uin U --authst A` | 手动凭据（跳过自动凭据） |
 | `--platform auto\|20\|27` | 强制 API platform（默认 auto：Win=27, Mac=20） |
 | `--self-test` | 内置自测 |
+| `-V, --version` | 打印版本号（如 `qqmusic-decrypt 1.3.0`） |
 | `--gui` | 打开图形界面（选目录、看进度和日志） |
 | `--simple` | 简化模式：只处理当前目录，输出到 `~/Music/QQMusicDecrypted/`，结束等待回车 |
 

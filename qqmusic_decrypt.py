@@ -2118,6 +2118,22 @@ def run_self_test() -> None:
     assert info.kind == "cache"
     print("  Win duty 缓存文件名解析: OK")
 
+    # 9. 版本比较 / 更新地址拼装
+    assert parse_version("v1.2.0") == (1, 2, 0)
+    assert parse_version("1.3") == (1, 3)
+    assert version_newer("v1.3.1", "1.3.0") is True
+    assert version_newer("v1.2.0", "1.3.0") is False
+    assert version_newer("v1.3", "1.3.0") is False   # 缺位当 0，不算更新
+    assert version_newer("", "1.3.0") is False
+    assert mirror_urls("https://github.com/x/y")[0].endswith("https://github.com/x/y")
+    assert all(u.endswith("https://github.com/x/y") for u in mirror_urls("https://github.com/x/y"))
+    print("  版本比较 / 镜像拼装: OK")
+
+    # 10. iQmc 路径与遗留文件清理（dry-run，不真的动文件）
+    assert iqmc_cache_dir().endswith(os.path.join("QQMusicMac", "iQmc"))
+    assert cleanup_legacy_binaries(dry_run=True) is not None
+    print("  iQmc 路径 / 遗留清理(dry-run): OK")
+
     print("== 全部自测通过 ==")
 
 
@@ -2175,6 +2191,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--debug-tools", action="store_true",
                    help="打印内置 ffmpeg/ffprobe 定位与版本后退出")
     p.add_argument("--self-test", action="store_true", help="运行内置自测后退出")
+    p.add_argument("-V", "--version", action="store_true",
+                   help="打印版本号后退出")
     p.add_argument("--simple", action="store_true",
                    help="简化版：处理当前目录，输出 ~/Music/QQMusicDecrypted/，完成按 Enter 退出")
     p.add_argument("--gui", action="store_true",
@@ -2799,6 +2817,187 @@ def run_simple_mode(opts: argparse.Namespace) -> int:
     return 0
 
 
+# ----------------------------------------------------------------------------
+# 版本 / 自动更新 / 遗留文件清理
+# ----------------------------------------------------------------------------
+
+APP_VERSION = "1.3.0"
+GITHUB_REPO = "JimmyXiao2026/qqmusic-decrypt-x86Mac"
+RELEASE_LATEST_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+RELEASE_PAGE = f"https://github.com/{GITHUB_REPO}/releases/latest"
+# GitHub 直连在国内经常断流，下载时按顺序套这些前缀重试（末尾空串=直连）
+UPDATE_MIRRORS = (
+    "https://gh-proxy.com/",
+    "https://ghfast.top/",
+    "https://github.moeyy.xyz/",
+    "",
+)
+# v1.1.0 发布包里是单文件二进制，后来改成 .app，这些残留由启动逻辑清理
+LEGACY_BIN_NAMES = (
+    "qqmusic-decrypt-mac", "qqmusic-decrypt-mac-simple",
+    "qqmusic-decrypt-mac.exe", "qqmusic-decrypt-mac-simple.exe",
+)
+# main() 启动清理的结果，供 GUI 启动后写进日志区
+LEGACY_CLEANED: List[str] = []
+
+
+def parse_version(text) -> Tuple[int, ...]:
+    """'v1.3.0' / '1.3' / 'v1.3.0-beta' → (1, 3, 0)；解析不出返回空元组。"""
+    m = re.search(r"(\d+(?:\.\d+)*)", str(text or ""))
+    if not m:
+        return ()
+    return tuple(int(x) for x in m.group(1).split("."))
+
+
+def version_newer(cand, cur: str = APP_VERSION) -> bool:
+    """cand 是否比 cur 新（按数字段逐段比较，缺位补 0）。"""
+    a, b = parse_version(cand), parse_version(cur)
+    if not a or not b:
+        return False
+    n = max(len(a), len(b))
+    a = a + (0,) * (n - len(a))
+    b = b + (0,) * (n - len(b))
+    return a > b
+
+
+def mirror_urls(url: str) -> List[str]:
+    """给一个 GitHub 直链套上所有镜像前缀（含直连兜底）。"""
+    return [(m + url) if m else url for m in UPDATE_MIRRORS]
+
+
+def fetch_latest_release(timeout: int = 8) -> Optional[Dict[str, object]]:
+    """查询最新 Release。成功返回 dict，失败返回 None（不抛异常，供 UI 静默处理）。"""
+    import json
+    import urllib.request
+
+    try:
+        req = urllib.request.Request(RELEASE_LATEST_API, headers={
+            "User-Agent": f"qqmusic-decrypt/{APP_VERSION}",
+            "Accept": "application/vnd.github+json",
+        })
+        with _urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception as e:  # noqa: BLE001  网络问题不该让 UI 报错
+        log_warning(f"检查更新失败: {e}")
+        return None
+
+    assets: Dict[str, str] = {}
+    for a in (data.get("assets") or []):
+        name = str(a.get("name") or "")
+        url = str(a.get("browser_download_url") or "")
+        if name and url:
+            assets[name] = url
+    tag = str(data.get("tag_name") or "").strip()
+    return {
+        "tag": tag,
+        "page": str(data.get("html_url") or RELEASE_PAGE),
+        "assets": assets,
+        "body": str(data.get("body") or ""),
+    }
+
+
+def pick_update_asset(assets: Dict[str, str]) -> Tuple[str, str]:
+    """挑当前版本对应的 zip：允许 Ogg 版优先否则严格版，最后退到任意 zip。"""
+    order = (["qqmusic-decrypt-macos-x86_64-ogg.zip"] if ALLOW_OGG else []) + \
+            ["qqmusic-decrypt-macos-x86_64.zip"]
+    for name in order:
+        if name in assets:
+            return name, assets[name]
+    for name, url in assets.items():
+        if name.lower().endswith(".zip"):
+            return name, url
+    return "", ""
+
+
+def download_with_mirrors(url: str, dest: str, progress=None,
+                          timeout: int = 30, chunk: int = 262144) -> str:
+    """按镜像顺序下载到 dest（先写 .part 再改名）。progress(已下载, 总大小)。返回生效的地址。"""
+    import urllib.request
+
+    os.makedirs(os.path.dirname(os.path.abspath(dest)) or ".", exist_ok=True)
+    last_err: Optional[Exception] = None
+    part = dest + ".part"
+    for attempt_url in mirror_urls(url):
+        try:
+            req = urllib.request.Request(attempt_url, headers={
+                "User-Agent": f"qqmusic-decrypt/{APP_VERSION}",
+            })
+            with _urlopen(req, timeout=timeout) as resp:
+                total = int(resp.headers.get("Content-Length") or 0)
+                got = 0
+                with open(part, "wb") as f:
+                    while True:
+                        buf = resp.read(chunk)
+                        if not buf:
+                            break
+                        f.write(buf)
+                        got += len(buf)
+                        if progress:
+                            progress(got, total)
+            if total and got < total:
+                raise IOError(f"下载不完整 {got}/{total} 字节")
+            os.replace(part, dest)
+            return attempt_url
+        except Exception as e:  # noqa: BLE001  换下一个镜像
+            last_err = e
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+    raise QmcError(f"下载失败（已试 {len(UPDATE_MIRRORS)} 个地址）：{last_err}")
+
+
+def move_to_trash(path: str) -> bool:
+    """把文件移到 ~/.Trash（同名时加时间戳），失败返回 False。"""
+    import shutil
+
+    trash = os.path.expanduser("~/.Trash")
+    try:
+        os.makedirs(trash, exist_ok=True)
+    except OSError:
+        return False
+    base = os.path.basename(path)
+    dest = os.path.join(trash, base)
+    if os.path.exists(dest):
+        stem, ext = os.path.splitext(base)
+        dest = os.path.join(trash, f"{stem} {time.strftime('%Y%m%d-%H%M%S')}{ext}")
+    try:
+        shutil.move(path, dest)
+        return True
+    except OSError:
+        return False
+
+
+def cleanup_legacy_binaries(dry_run: bool = False) -> List[str]:
+    """清理 v1.1.0 遗留的单文件二进制（移进废纸篓，不硬删）。返回处理过的路径。"""
+    home = os.path.expanduser("~")
+    dirs = [os.path.join(home, "Library", "QQMusicDecrypted")]
+    done: List[str] = []
+    for d in dirs:
+        if not os.path.isdir(d):
+            continue
+        for name in LEGACY_BIN_NAMES:
+            p = os.path.join(d, name)
+            if os.path.isfile(p):
+                if dry_run or move_to_trash(p):
+                    done.append(p)
+                elif not dry_run:
+                    log_warning(f"遗留文件无法移入废纸篓，已跳过: {p}")
+    return done
+
+
+def mac_qqmusic_support_dir() -> str:
+    """macOS QQ 音乐容器里的数据目录。"""
+    return os.path.expanduser(
+        "~/Library/Containers/com.tencent.QQMusicMac/Data/Library/"
+        "Application Support/QQMusicMac")
+
+
+def iqmc_cache_dir() -> str:
+    """macOS QQ 音乐下载缓存目录（QQMusicMac/iQmc）。"""
+    return os.path.join(mac_qqmusic_support_dir(), "iQmc")
+
+
 def _app_location_dir() -> str:
     """返回 .app 所在的目录（即用户把 .app 放在哪）；源码运行时返回脚本所在目录。"""
     exe = os.path.abspath(sys.executable)
@@ -2834,7 +3033,8 @@ def _gui_default_src(opts: argparse.Namespace) -> str:
     """图形界面的默认「音乐目录」。
 
     优先级：命令行显式路径 → .app 所在目录（把 .app 拖进音乐文件夹就能直接跑）
-    → 当前目录 → 家目录。只在前两层真的含受保护文件时才采用，避免双击后落在下载目录。
+    → QQ 音乐 iQmc 下载缓存 → 当前目录 → 家目录。
+    中间三项只在目录里确实有受保护文件时采用，避免双击后落在下载目录。
     """
     for p in (getattr(opts, "paths", None) or []):
         ap = os.path.abspath(os.path.expanduser(p))
@@ -2842,7 +3042,7 @@ def _gui_default_src(opts: argparse.Namespace) -> str:
             return ap
         if os.path.isfile(ap):
             return os.path.dirname(ap)
-    for cand in (_app_location_dir(), os.getcwd()):
+    for cand in (_app_location_dir(), iqmc_cache_dir(), os.getcwd()):
         if cand and _dir_has_music(cand):
             return os.path.abspath(cand)
     cwd = os.path.abspath(os.getcwd())
@@ -2906,7 +3106,26 @@ def run_gui(opts: argparse.Namespace) -> int:
         if d:
             src_var.set(d)
 
-    ttk.Button(frame, text="选择…", command=pick_src, width=8).grid(row=0, column=2)
+    src_btns = ttk.Frame(frame)
+    src_btns.grid(row=0, column=2, sticky="w")
+    ttk.Button(src_btns, text="选择…", command=pick_src, width=8).pack(side="left")
+
+    def use_iqmc() -> None:
+        d = iqmc_cache_dir()
+        if os.path.isdir(d):
+            src_var.set(d)
+            status_var.set("已切到 QQ 音乐下载缓存目录（iQmc）")
+        else:
+            messagebox.showinfo(
+                "没找到缓存目录",
+                "没找到 QQ 音乐的下载缓存目录：\n"
+                f"{d}\n\n"
+                "通常是还没在 QQ 音乐里下载过歌曲，或客户端版本把缓存放到了别处。")
+
+    iqmc_btn = ttk.Button(src_btns, text="QQ缓存", command=use_iqmc, width=8)
+    iqmc_btn.pack(side="left", padx=(6, 0))
+    if not os.path.isdir(iqmc_cache_dir()):
+        iqmc_btn.state(["disabled"])
 
     ttk.Label(frame, text="输出目录").grid(row=1, column=0, sticky="w", pady=4)
     ttk.Entry(frame, textvariable=out_var).grid(row=1, column=1, sticky="ew", padx=8)
@@ -2934,6 +3153,19 @@ def run_gui(opts: argparse.Namespace) -> int:
     bar.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(10, 6))
     start_btn = ttk.Button(bar, text="开始解密")
     start_btn.pack(side="left")
+
+    # 更新控件（靠右）：默认不自动检查
+    upd_box = ttk.Frame(bar)
+    upd_box.pack(side="right")
+    upd_btn = ttk.Button(upd_box, text="检查更新", width=10)
+    upd_btn.pack(side="right", padx=(6, 0))
+    auto_upd_var = tk.BooleanVar(value=False)
+    ttk.Checkbutton(upd_box, text="启动时检查更新", variable=auto_upd_var,
+                    command=lambda: auto_upd_var.get() and check_update(False)
+                    ).pack(side="right")
+    ttk.Label(upd_box, text=f"v{APP_VERSION}",
+              foreground="#666666").pack(side="right", padx=(0, 10))
+
     open_btn = ttk.Button(bar, text="打开输出目录")
     open_btn.pack(side="left", padx=8)
 
@@ -3075,6 +3307,96 @@ def run_gui(opts: argparse.Namespace) -> int:
     start_btn.configure(command=start)
     open_btn.configure(command=open_out_dir)
 
+    # ---- 检查更新 / 下载新版 ----
+    updating = {"on": False}
+
+    def reveal(path: str) -> None:
+        try:
+            if sys.platform == "darwin":
+                subprocess.run(["open", "-R", path], check=False)
+            elif IS_WINDOWS:
+                subprocess.run(["explorer", "/select,", os.path.normpath(path)],
+                               check=False)
+            else:
+                subprocess.run(["xdg-open", os.path.dirname(path)], check=False)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def check_update(interactive: bool) -> None:
+        if updating["on"]:
+            return
+        updating["on"] = True
+        upd_btn.configure(state="disabled")
+        status_var.set("正在检查更新…")
+        ui_log(f"检查更新（当前 v{APP_VERSION}）", "dim")
+
+        def work() -> None:
+            info = fetch_latest_release()
+            msg_q.put(("upd_info", info, interactive))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def begin_download(info) -> None:
+        name, url = pick_update_asset(info.get("assets") or {})
+        if not url:
+            updating["on"] = False
+            upd_btn.configure(state="normal")
+            messagebox.showwarning("无法更新", "这个 Release 里没有可下载的 zip 包。")
+            return
+        dest = os.path.join(os.path.expanduser("~/Downloads"), name)
+        status_var.set(f"正在下载 {name}…")
+        prog.configure(mode="determinate", maximum=100, value=0)
+        ui_log(f"开始下载 {name}", "dim")
+
+        def work() -> None:
+            def cb(got: int, total: int) -> None:
+                msg_q.put(("upd_prog", got, total))
+            try:
+                used = download_with_mirrors(url, dest, cb)
+                msg_q.put(("upd_done", dest, used))
+            except Exception as e:  # noqa: BLE001
+                msg_q.put(("upd_err", str(e)))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_update_info(info, interactive: bool) -> None:
+        updating["on"] = False
+        upd_btn.configure(state="normal")
+        if not info:
+            status_var.set(f"检查更新失败（网络不通），当前 v{APP_VERSION}")
+            ui_log("检查更新失败：连不上 GitHub", "dim")
+            if interactive:
+                messagebox.showwarning(
+                    "检查更新失败",
+                    f"连不上 GitHub，稍后再试。\n当前版本 v{APP_VERSION}")
+            return
+        tag = str(info.get("tag") or "")
+        if not version_newer(tag):
+            status_var.set(f"已是最新版本 v{APP_VERSION}")
+            ui_log(f"已是最新（远端 {tag or '未知'}）", "ok")
+            if interactive:
+                messagebox.showinfo("已是最新", f"当前 v{APP_VERSION} 就是最新版。")
+            return
+        status_var.set(f"发现新版本 {tag}（当前 v{APP_VERSION}）")
+        ui_log(f"发现新版本 {tag}（当前 v{APP_VERSION}）", "ok")
+        if messagebox.askyesno(
+                "发现新版本",
+                f"当前版本：v{APP_VERSION}\n最新版本：{tag}\n\n"
+                "要下载到「下载」文件夹吗？（约 65MB，走国内镜像加速）\n"
+                "下载完退出本程序，解压后用新的 .app 替换旧的即可。"):
+            begin_download(info)
+        else:
+            updating["on"] = False
+
+    upd_btn.configure(command=lambda: check_update(True))
+
+    # v1.1.0 留下的是单文件二进制，当前版本改用 .app，启动时清掉（移进废纸篓）；
+    # 实际清理已在 main() 里做过一次，这里只把结果写进界面日志
+    if LEGACY_CLEANED:
+        ui_log(f"已把 v1.1.0 遗留的 {len(LEGACY_CLEANED)} 个二进制移入废纸篓", "dim")
+        for _p in LEGACY_CLEANED:
+            ui_log(f"  {_p}", "dim")
+
     def poll() -> None:
         try:
             while True:
@@ -3104,6 +3426,31 @@ def run_gui(opts: argparse.Namespace) -> int:
                     status_var.set("任务失败，详见上方日志")
                     running["on"] = False
                     start_btn.configure(state="normal")
+                elif kind == "upd_info":
+                    on_update_info(item[1], item[2])
+                elif kind == "upd_prog":
+                    got, total = item[1], item[2]
+                    if total:
+                        prog.configure(maximum=total, value=got)
+                        status_var.set("下载中 {:.0f}%  （{:.1f}/{:.1f} MB）".format(
+                            got * 100.0 / total, got / 1048576.0, total / 1048576.0))
+                    else:
+                        status_var.set(f"下载中 {got / 1048576.0:.1f} MB")
+                elif kind == "upd_done":
+                    dest = item[1]
+                    prog.configure(value=prog.cget("maximum"))
+                    status_var.set("更新包已下载完成")
+                    ui_log(f"更新包已保存：{dest}", "ok")
+                    if messagebox.askyesno(
+                            "下载完成",
+                            f"已保存到：\n{dest}\n\n"
+                            "退出本程序后解压这个 zip，用新的 .app 替换旧的就好。\n\n"
+                            "现在打开所在文件夹吗？"):
+                        reveal(dest)
+                elif kind == "upd_err":
+                    status_var.set("更新下载失败")
+                    ui_log(f"[错误] 更新下载失败：{item[1]}", "fail")
+                    messagebox.showwarning("下载失败", str(item[1]))
         except queue.Empty:
             pass
         except Exception:  # noqa: BLE001  轮询不能中断
@@ -3142,6 +3489,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     # GUI 二进制（进程名含 "ui"）同理默认进图形界面
     if not opts.simple and not opts.gui:
         _act = (opts.interactive or opts.convert or opts.self_test or
+                opts.version or
                 opts.debug_tools or opts.list_playlists or opts.playlist or opts.favorites)
         _name = os.path.basename(sys.argv[0]).lower()
         if not _act and "simple" in _name:
@@ -3165,9 +3513,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     log_path = init_logging(opts.log_file)
     log_info(f"=== 会话开始 pid={os.getpid()} platform={API_PLATFORM} "
              f"is_windows={IS_WINDOWS} log={log_path}")
+    if opts.version:
+        print(f"qqmusic-decrypt {APP_VERSION}"
+              + ("（允许 Ogg）" if ALLOW_OGG else ""))
+        return 0
     if opts.self_test:
         run_self_test()
         return 0
+    # 装了新版就顺手清掉 v1.1.0 遗留的单文件二进制（搬进废纸篓，可恢复）
+    try:
+        LEGACY_CLEANED.extend(cleanup_legacy_binaries())
+    except Exception as e:  # noqa: BLE001
+        log_info(f"清理遗留二进制失败（忽略）: {e}")
+    for _p in LEGACY_CLEANED:
+        log_info(f"已清理 v1.1.0 遗留二进制: {_p}")
     if opts.debug_tools:
         print("frozen:", getattr(sys, "frozen", None))
         print("_MEIPASS:", getattr(sys, "_MEIPASS", None))

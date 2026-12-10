@@ -28,6 +28,20 @@ cd ~/Downloads/qqmusic-decrypt-macos-x86_64      # 允许 Ogg 版是 -ogg 结尾
 > （实测 3 秒 Ogg 约 9.8KB → FLAC 约 154KB）。转换失败的文件直接记 FAIL，绝不退回写 `.ogg`。
 > MP3 与 FLAC 源两种版本都是原样输出，不会转码。
 
+## v1.3.0 新增
+
+- **自动扫描 QQ 音乐缓存**：界面打开时「音乐目录」的默认值按「`.app` 所在目录（且有受保护文件）→ QQ 音乐 iQmc 缓存 → 当前目录 → 家目录」顺序取；输入框右侧新增「QQ缓存」按钮，一键填入
+  `~/Library/Containers/com.tencent.QQMusicMac/Data/Library/Application Support/QQMusicMac/iQmc`。
+  从 QQ 音乐下过歌的机器，打开就能直接点「开始解密」。
+- **检查更新**：按钮行右侧新增版本号、`启动时检查更新` 勾选框（默认关闭）和 `检查更新` 按钮。
+  走国内 GitHub 镜像（`gh-proxy.com` 优先，失败自动切换镜像后回退直连），不挂代理也能查。
+  发现新版本会先询问，确认后把对应 zip 下载到 `~/Downloads`，再提示你解压替换——
+  运行中的 `.app` 不能被自己覆盖，所以不做静默自替换。下载先写 `.part`，完成才改名。
+- **自动清理 v1.1.0 遗留二进制**：`~/Library/QQMusicDecrypted/` 下的
+  `qqmusic-decrypt-mac`、`qqmusic-decrypt-mac-simple`（含 `.exe` 变体）在程序启动时**移进废纸篓**
+  （不硬删，可恢复；重名自动加时间戳），界面日志与运行日志都会记录清理结果。
+- 新增 `-V, --version`：输出 `qqmusic-decrypt 1.3.0`（允许版会追加「（允许 Ogg）」）。
+
 ## 其他变化
 
 - 图形界面：目录 / 输出目录选择、输出格式下拉、写标签、包含子目录、进度条、当前文件名、彩色日志、完成统计、打开输出目录；

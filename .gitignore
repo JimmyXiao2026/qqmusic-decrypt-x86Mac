@@ -7,3 +7,4 @@ release/*.zip
 release/qqmusic-decrypt-macos-arm64/
 release/qqmusic-decrypt-win64/
 push.bat
+临时文件/
