@@ -2799,6 +2799,59 @@ def run_simple_mode(opts: argparse.Namespace) -> int:
     return 0
 
 
+def _app_location_dir() -> str:
+    """返回 .app 所在的目录（即用户把 .app 放在哪）；源码运行时返回脚本所在目录。"""
+    exe = os.path.abspath(sys.executable)
+    d = os.path.dirname(exe)
+    for _ in range(5):
+        parent, tail = os.path.split(d)
+        if tail.endswith(".app"):
+            return parent
+        if not parent or parent == d:
+            break
+        d = parent
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(exe)
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def _dir_has_music(path: str) -> bool:
+    """目录第一层是否有受支持的受保护文件（不递归）。"""
+    try:
+        with os.scandir(path) as it:
+            for e in it:
+                try:
+                    if e.is_file() and Path(e.name).suffix.lower() in SUPPORTED_EXTS:
+                        return True
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    return False
+
+
+def _gui_default_src(opts: argparse.Namespace) -> str:
+    """图形界面的默认「音乐目录」。
+
+    优先级：命令行显式路径 → .app 所在目录（把 .app 拖进音乐文件夹就能直接跑）
+    → 当前目录 → 家目录。只在前两层真的含受保护文件时才采用，避免双击后落在下载目录。
+    """
+    for p in (getattr(opts, "paths", None) or []):
+        ap = os.path.abspath(os.path.expanduser(p))
+        if os.path.isdir(ap):
+            return ap
+        if os.path.isfile(ap):
+            return os.path.dirname(ap)
+    for cand in (_app_location_dir(), os.getcwd()):
+        if cand and _dir_has_music(cand):
+            return os.path.abspath(cand)
+    cwd = os.path.abspath(os.getcwd())
+    home = os.path.abspath(os.path.expanduser("~"))
+    if cwd not in ("/", home):
+        return cwd
+    return home
+
+
 def run_gui(opts: argparse.Namespace) -> int:
     """简单图形界面：选目录 → 点开始 → 看进度与日志。
 
@@ -2815,16 +2868,7 @@ def run_gui(opts: argparse.Namespace) -> int:
     import queue
     import threading
 
-    # 起始目录：显式给了 paths 优先，否则用当前目录
-    start_dir = os.getcwd()
-    for p in (getattr(opts, "paths", None) or []):
-        ap = os.path.abspath(os.path.expanduser(p))
-        if os.path.isdir(ap):
-            start_dir = ap
-            break
-        if os.path.isfile(ap):
-            start_dir = os.path.dirname(ap)
-            break
+    start_dir = _gui_default_src(opts)
 
     root = tk.Tk()
     root.title("QQ 音乐解密" + ("（允许 Ogg）" if ALLOW_OGG else ""))

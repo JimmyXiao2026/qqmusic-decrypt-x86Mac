@@ -31,6 +31,7 @@ cd ~/Downloads/qqmusic-decrypt-macos-x86_64      # 允许 Ogg 版是 -ogg 结尾
 ## 其他变化
 
 - 图形界面：目录 / 输出目录选择、输出格式下拉、写标签、包含子目录、进度条、当前文件名、彩色日志、完成统计、打开输出目录；
+- 把 `.app` 拖进音乐文件夹再双击也能直接用：界面里的「音乐目录」会自动填成它所在的文件夹（该文件夹确实有 `.qmc*`／`.mgg*` 时才生效）；
 - 解密核心提速：Static 11.8 → 224 MB/s、Map 5.1 → 223 MB/s、RC4 4.4 → 5.9 MB/s，80MB 的 mflac 端到端约 0.6 秒；
 - 启动更快：`.app` 用 onedir 打包，没有 onefile 的临时解压步骤；ffmpeg 以普通文件放在 `Contents/MacOS/bin/`；
 - 自带 ffmpeg / ffprobe（x86_64 静态构建），不需要系统安装任何东西，也不依赖 Homebrew。
