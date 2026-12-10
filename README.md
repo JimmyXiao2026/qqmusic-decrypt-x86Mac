@@ -93,6 +93,18 @@ python3 qqmusic_decrypt.py --convert --format mp3 song.wav song.m4a
 
 > 简化版二进制与启动器已包含在 GitHub Releases 的 `qqmusic-decrypt-macos-x86_64.zip` 中。
 
+### 图形界面（推荐给不想看终端的）
+
+双击包内 **`打开界面.command`**，会打开一个窗口（`qqmusic-decrypt-mac-ui.app`）：
+
+- 「音乐目录」选要解密的文件夹，「输出目录」默认 `~/Music/QQMusicDecrypted`；
+- 可选输出格式（保持源格式 / FLAC / MP3 / M4A / OGG / Opus / WAV）、是否写标签、是否包含子目录；
+- 点「开始解密」后，进度条 + 当前文件名 + 逐条日志（绿色成功、红色失败）实时显示，不用盯终端；
+- 解完点「打开输出目录」直接到文件夹。
+
+> 首次双击 `.command` 若提示“无法打开”，右键 → 打开 → 确认即可（脚本会自动去掉隔离标记，之后可直接双击 `.app`）。
+> 也可以自己用命令行启动：`qqmusic-decrypt-mac.app/Contents/MacOS/qqmusic-decrypt-mac-ui --gui`（源码运行则 `python3 qqmusic_decrypt.py --gui`）。
+
 ### macOS 打包版被 Gatekeeper 拦截的解决方法
 
 下载的 `qqmusic-decrypt-mac` 未签名，macOS 可能提示“已损坏/无法验证开发者/无法打开”。
@@ -141,6 +153,8 @@ chmod +x ~/Downloads/qqmusic-decrypt-macos-arm64/qqmusic-decrypt-mac
 | `--uin U --authst A` | 手动凭据（跳过自动凭据） |
 | `--platform auto\|20\|27` | 强制 API platform（默认 auto：Win=27, Mac=20） |
 | `--self-test` | 内置自测 |
+| `--gui` | 打开图形界面（选目录、看进度和日志） |
+| `--simple` | 简化模式：只处理当前目录，输出到 `~/Music/QQMusicDecrypted/`，结束等待回车 |
 
 ## 凭据
 
@@ -171,12 +185,12 @@ chmod +x ~/Downloads/qqmusic-decrypt-macos-arm64/qqmusic-decrypt-mac
 - Win 控制台输出已统一 UTF-8；无 sqlite3 的 embeddable Python 也可运行（数据库仅 Mac 路径需要）；
 - 详见 [TECHNICAL.md §11](TECHNICAL.md)。
 
-## 发布包（内置 ffmpeg/ffprobe，无需系统安装）
+## 发布包（自带 ffmpeg/ffprobe，无需系统安装）
 
 | 包 | 内容 | 大小 |
 |---|---|---|
 | `release/qqmusic-decrypt-macos-arm64.zip` | macOS arm64 单文件 + 文档 | 23.6MB |
-| `qqmusic-decrypt-macos-x86_64.zip`（GitHub Actions 自动构建） | macOS Intel 双二进制（完整版 + 简化版）+ simple 启动器 + 文档 | ~91MB |
+| `qqmusic-decrypt-macos-x86_64.zip`（GitHub Actions 自动构建） | macOS Intel：完整版 + 简化版 + 图形界面版 `.app` + `bin/`（ffmpeg/ffprobe/dylib）+ 启动器 + 文档 | ~150MB |
 | `release/qqmusic-decrypt-win64.zip` | Windows x64 单文件 exe + 文档 | 180MB |
 
 最新版（含 CI 自动构建的 macOS x86_64 包）请从 **GitHub Releases** 页下载，
@@ -188,12 +202,25 @@ chmod +x ~/Downloads/qqmusic-decrypt-macos-arm64/qqmusic-decrypt-mac
 > `xattr -dr com.apple.quarantine <解压目录>`，再 `chmod +x qqmusic-decrypt-mac`
 > （或 Finder 右键 → 打开）。详见上文“macOS 打包版被 Gatekeeper 拦截的解决方法”。
 
-- 单文件可执行：PyInstaller onefile，Python 运行时 + ffmpeg/ffprobe 全部内置；
-  运行时优先使用内置二进制（`sys._MEIPASS`），仅当缺失才回退系统 PATH；
+解压后目录结构：
+
+```
+qqmusic-decrypt-macos-x86_64/
+├─ bin/ffmpeg, bin/ffprobe, bin/*.dylib   ← 外置，启动时不用解压，秒开
+├─ qqmusic-decrypt-mac                     ← 完整版（命令行）
+├─ qqmusic-decrypt-mac-simple              ← 简化版（--simple）
+├─ qqmusic-decrypt-mac-ui.app              ← 图形界面版
+├─ 打开界面.command  qqmusic-decrypt-simple.command  Start-Mac.command
+└─ README / TECHNICAL / DISCLAIMER / LICENSE
+```
+
+- **ffmpeg 外置**：单文件包里只剩 Python 运行时（十几 MB），双击后不再为解压几十 MB 的
+  ffmpeg 等十几秒；`bin/` 与可执行文件放同一目录即可，程序会自己在同级或上层 `bin/` 里查找；
+- 便携性要求：整个文件夹一起移动，别只拷单个二进制（那样会找不到 `bin/`）；
 - 也可用环境变量 `QQMUSIC_FFMPEG` / `QQMUSIC_FFPROBE` 指定外部二进制；
-- Win 包内置 Gyan ffmpeg 9.0 full_build（静态）；Mac 包内置 Homebrew ffmpeg 8.1 及全部依赖 dylib；
-- 构建：Mac `PyInstaller --onefile --add-binary …`；Win 用 `qqmusic_decrypt_win.spec`
-  （`FFMPEG_BIN` 环境变量指向 ffmpeg bin 目录）；
+- Win 包内置 Gyan ffmpeg 9.0 full_build（静态）；Mac 的 `bin/` 来自 Homebrew ffmpeg 8.1 及全部依赖 dylib；
+- 构建：Mac 用 `PyInstaller --onefile`（三个二进制，ffmpeg 不再 `--add-binary`）；Win 用
+  `qqmusic_decrypt_win.spec`（`FFMPEG_BIN` 环境变量指向 ffmpeg bin 目录）；
 - 源码运行方式不受影响（`python3 qqmusic_decrypt.py` 仍可用）。
 
 ## 许可 / License

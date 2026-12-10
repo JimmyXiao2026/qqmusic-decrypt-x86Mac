@@ -96,16 +96,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ADD_BIN="--add-binary bin/ffmpeg:bin --add-binary bin/ffprobe:bin --add-binary bin/*.dylib:bin"
-          # 完整版
+          # ffmpeg/ffprobe 改为随 zip 外置（bin/），不再塞进单文件包：
+          # 这样每次启动只解压十几 MB 的 Python 运行时，不再为几十 MB 的 ffmpeg 等十几秒
           pyinstaller --onefile --console --clean \
             --name qqmusic-decrypt-mac \
-            $ADD_BIN \
             qqmusic_decrypt.py
           # 简化版（--simple：处理当前目录，输出 ~/Music/QQMusicDecrypted/，完成按 Enter 退出）
           pyinstaller --onefile --console --clean \
             --name qqmusic-decrypt-mac-simple \
-            $ADD_BIN \
+            qqmusic_decrypt.py
+          # 图形界面版（--gui：窗口里选目录、看进度和日志）
+          pyinstaller --onefile --windowed --clean \
+            --name qqmusic-decrypt-mac-ui \
             qqmusic_decrypt.py
           ls -la dist/
 
@@ -116,7 +118,14 @@ jobs:
           file dist/qqmusic-decrypt-mac dist/qqmusic-decrypt-mac-simple
           arch -x86_64 dist/qqmusic-decrypt-mac --self-test
           arch -x86_64 dist/qqmusic-decrypt-mac-simple --self-test
-          arch -x86_64 dist/qqmusic-decrypt-mac-simple --debug-tools
+          # UI 版是 windowed 构建：--self-test 静默运行，只验退出码
+          UI_BIN="dist/qqmusic-decrypt-mac-ui.app/Contents/MacOS/qqmusic-decrypt-mac-ui"
+          ls -la "$UI_BIN"
+          arch -x86_64 "$UI_BIN" --self-test
+          # 外置 ffmpeg 能被找到并通过
+          echo "---- ffmpeg 外置自检 ----"
+          "$PWD/bin/ffmpeg" -version | head -1
+          QQMUSIC_FFMPEG="$PWD/bin/ffmpeg" arch -x86_64 dist/qqmusic-decrypt-mac-simple --self-test
 
       - name: Package release zip
         shell: bash
@@ -125,11 +134,15 @@ jobs:
           REL=release/qqmusic-decrypt-macos-x86_64
           mkdir -p "$REL"
           cp dist/qqmusic-decrypt-mac dist/qqmusic-decrypt-mac-simple "$REL/"
-          cp qqmusic-decrypt-simple.command Start-Mac.command README.md DISCLAIMER.md TECHNICAL.md LICENSE "$REL/" 2>/dev/null || true
-          chmod +x "$REL/qqmusic-decrypt-mac" "$REL/qqmusic-decrypt-mac-simple" "$REL/qqmusic-decrypt-simple.command" "$REL/Start-Mac.command" 2>/dev/null || true
+          cp -R dist/qqmusic-decrypt-mac-ui.app "$REL/"
+          # ffmpeg/ffprobe 与依赖 dylib 随包外置，程序会自动在自身同级或上层的 bin/ 里找
+          cp -R bin "$REL/"
+          cp qqmusic-decrypt-simple.command Start-Mac.command 打开界面.command README.md DISCLAIMER.md TECHNICAL.md LICENSE "$REL/" 2>/dev/null || true
+          chmod +x "$REL/qqmusic-decrypt-mac" "$REL/qqmusic-decrypt-mac-simple" "$REL/qqmusic-decrypt-simple.command" "$REL/Start-Mac.command" "$REL/打开界面.command" "$REL/bin/ffmpeg" "$REL/bin/ffprobe" 2>/dev/null || true
+          chmod +x "$REL/qqmusic-decrypt-mac-ui.app/Contents/MacOS/qqmusic-decrypt-mac-ui" 2>/dev/null || true
           cd release
           rm -f qqmusic-decrypt-macos-x86_64.zip
-          zip -qr qqmusic-decrypt-macos-x86_64.zip qqmusic-decrypt-macos-x86_64
+          zip -qry qqmusic-decrypt-macos-x86_64.zip qqmusic-decrypt-macos-x86_64
           sum=$(shasum -a 256 qqmusic-decrypt-macos-x86_64.zip | awk '{print $1}')
           printf '%s  %s\n' "$sum" "qqmusic-decrypt-macos-x86_64.zip" | tee SHA256SUMS.txt
 

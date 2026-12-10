@@ -777,6 +777,24 @@ def sniff_audio_ext(data: bytes) -> Optional[str]:
     return None
 
 
+class _SilentStream:
+    """--windowed 打包时 sys.stdout/stderr 为 None，用它兜住 print。"""
+
+    def write(self, s: str) -> int:
+        return len(s)
+
+    def flush(self) -> None:
+        return None
+
+
+def ensure_std_streams() -> None:
+    """避免 windowed（无控制台）构建里 print 因流为 None 而崩溃。"""
+    if sys.stdout is None:
+        sys.stdout = _SilentStream()  # type: ignore[assignment]
+    if sys.stderr is None:
+        sys.stderr = sys.stdout
+
+
 def tool_path(name: str) -> Optional[str]:
     """定位 ffmpeg/ffprobe：优先环境变量与 PyInstaller 内置二进制，回退系统 PATH。"""
     env_key = f"QQMUSIC_{name.upper()}"
@@ -796,6 +814,20 @@ def tool_path(name: str) -> Optional[str]:
                           file=sys.stderr)
                 if ok:
                     return cand
+    # 便携版：ffmpeg/ffprobe 外置在可执行文件旁的 bin/（.app 内向上两级同样命中）
+    if getattr(sys, "frozen", False):
+        names = (name, f"{name}.exe") if IS_WINDOWS else (name,)
+        d = os.path.dirname(os.path.abspath(sys.executable))
+        for _ in range(4):
+            for cand_dir in (os.path.join(d, "bin"), d):
+                for n in names:
+                    cand = os.path.join(cand_dir, n)
+                    if os.path.isfile(cand) and (IS_WINDOWS or os.access(cand, os.X_OK)):
+                        return cand
+            parent = os.path.dirname(d)
+            if parent == d:
+                break
+            d = parent
     import shutil
     return shutil.which(name)
 
@@ -2112,6 +2144,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--self-test", action="store_true", help="运行内置自测后退出")
     p.add_argument("--simple", action="store_true",
                    help="简化版：处理当前目录，输出 ~/Music/QQMusicDecrypted/，完成按 Enter 退出")
+    p.add_argument("--gui", action="store_true",
+                   help="图形界面：选目录、点开始、看进度和日志")
     return p
 
 
@@ -2732,6 +2766,288 @@ def run_simple_mode(opts: argparse.Namespace) -> int:
     return 0
 
 
+def run_gui(opts: argparse.Namespace) -> int:
+    """简单图形界面：选目录 → 点开始 → 看进度与日志。
+
+    Tkinter 只用标准库，打包后无需用户装 Python。UI 在打包版里以窗口形式运行。"""
+    ensure_std_streams()
+    try:
+        import tkinter as tk
+        from tkinter import filedialog, messagebox, ttk
+    except Exception as e:  # noqa: BLE001  极少见：Python 未编译 tkinter
+        print(f"无法启动图形界面（{e}），改用简化模式。")
+        return run_simple_mode(opts)
+
+    import copy
+    import queue
+    import threading
+
+    # 起始目录：显式给了 paths 优先，否则用当前目录
+    start_dir = os.getcwd()
+    for p in (getattr(opts, "paths", None) or []):
+        ap = os.path.abspath(os.path.expanduser(p))
+        if os.path.isdir(ap):
+            start_dir = ap
+            break
+        if os.path.isfile(ap):
+            start_dir = os.path.dirname(ap)
+            break
+
+    root = tk.Tk()
+    root.title("QQ 音乐解密")
+    root.geometry("780x620")
+    root.minsize(700, 540)
+
+    style = ttk.Style()
+    try:
+        style.theme_use("clam")
+    except tk.TclError:
+        pass
+
+    src_var = tk.StringVar(value=start_dir)
+    _init_out = os.path.abspath(os.path.expanduser(
+        str(getattr(opts, "out_dir", "") or DEFAULT_OUT_DIR)))
+    out_var = tk.StringVar(value=_init_out)
+    fmt_var = tk.StringVar(value=OUTPUT_FORMATS.get(
+        str(getattr(opts, "out_format", "auto") or "auto"),
+        OUTPUT_FORMATS["auto"]))
+    tag_var = tk.BooleanVar(value=True)
+    rec_var = tk.BooleanVar(value=False)
+    status_var = tk.StringVar(value="选择音乐目录后点「开始解密」")
+
+    frame = ttk.Frame(root, padding=14)
+    frame.pack(fill="both", expand=True)
+    frame.columnconfigure(1, weight=1)
+
+    # 目录行
+    ttk.Label(frame, text="音乐目录").grid(row=0, column=0, sticky="w", pady=4)
+    ttk.Entry(frame, textvariable=src_var).grid(row=0, column=1, sticky="ew", padx=8)
+
+    def pick_src() -> None:
+        d = filedialog.askdirectory(initialdir=src_var.get() or start_dir,
+                                    title="选择要解密的音乐目录")
+        if d:
+            src_var.set(d)
+
+    ttk.Button(frame, text="选择…", command=pick_src, width=8).grid(row=0, column=2)
+
+    ttk.Label(frame, text="输出目录").grid(row=1, column=0, sticky="w", pady=4)
+    ttk.Entry(frame, textvariable=out_var).grid(row=1, column=1, sticky="ew", padx=8)
+
+    def pick_out() -> None:
+        d = filedialog.askdirectory(initialdir=out_var.get() or os.path.expanduser("~"),
+                                    title="选择输出目录")
+        if d:
+            out_var.set(d)
+
+    ttk.Button(frame, text="选择…", command=pick_out, width=8).grid(row=1, column=2)
+
+    # 选项行
+    opt = ttk.Frame(frame)
+    opt.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(8, 2))
+    ttk.Label(opt, text="输出格式").pack(side="left")
+    fmt_box = ttk.Combobox(opt, textvariable=fmt_var, width=14, state="readonly",
+                           values=[OUTPUT_FORMATS[k] for k in OUTPUT_FORMATS])
+    fmt_box.pack(side="left", padx=(6, 18))
+    ttk.Checkbutton(opt, text="写入标签", variable=tag_var).pack(side="left", padx=(0, 18))
+    ttk.Checkbutton(opt, text="包含子目录", variable=rec_var).pack(side="left")
+
+    # 按钮行
+    bar = ttk.Frame(frame)
+    bar.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(10, 6))
+    start_btn = ttk.Button(bar, text="开始解密")
+    start_btn.pack(side="left")
+    open_btn = ttk.Button(bar, text="打开输出目录")
+    open_btn.pack(side="left", padx=8)
+
+    # 进度
+    prog = ttk.Progressbar(frame, mode="determinate", maximum=100)
+    prog.grid(row=4, column=0, columnspan=3, sticky="ew", pady=(4, 2))
+    status = ttk.Label(frame, textvariable=status_var)
+    status.grid(row=5, column=0, columnspan=3, sticky="w")
+
+    # 日志
+    log_frame = ttk.Frame(frame)
+    log_frame.grid(row=6, column=0, columnspan=3, sticky="nsew", pady=(8, 0))
+    frame.rowconfigure(6, weight=1)
+    log_frame.columnconfigure(0, weight=1)
+    log_frame.rowconfigure(0, weight=1)
+    txt = tk.Text(log_frame, height=14, wrap="none", state="disabled",
+                  font=("Menlo" if sys.platform == "darwin" else "Consolas", 11))
+    scroll = ttk.Scrollbar(log_frame, orient="vertical", command=txt.yview)
+    hscroll = ttk.Scrollbar(log_frame, orient="horizontal", command=txt.xview)
+    txt.configure(yscrollcommand=scroll.set, xscrollcommand=hscroll.set)
+    txt.grid(row=0, column=0, sticky="nsew")
+    scroll.grid(row=0, column=1, sticky="ns")
+    hscroll.grid(row=1, column=0, sticky="ew")
+    txt.tag_configure("ok", foreground="#1a7f37")
+    txt.tag_configure("fail", foreground="#c62828")
+    txt.tag_configure("dim", foreground="#777777")
+
+    msg_q: "queue.Queue" = queue.Queue()
+    running = {"on": False}
+
+    def ui_log(line: str, tag: Optional[str] = None) -> None:
+        txt.configure(state="normal")
+        txt.insert("end", line + "\n", tag or ())
+        txt.configure(state="disabled")
+        txt.see("end")
+
+    class _QWriter:
+        """把 print 的每一行送进 UI 队列。"""
+
+        def write(self, s: str) -> int:
+            for line in s.splitlines():
+                if line.strip():
+                    tag = None
+                    if "] OK " in line:
+                        tag = "ok"
+                    elif "] FAIL " in line or "[错误]" in line:
+                        tag = "fail"
+                    elif "] SKIP " in line:
+                        tag = "dim"
+                    msg_q.put(("log", line, tag))
+            return len(s)
+
+        def flush(self) -> None:
+            return None
+
+    def open_out_dir() -> None:
+        path = out_var.get().strip()
+        if not path:
+            return
+        os.makedirs(os.path.expanduser(path), exist_ok=True)
+        try:
+            if sys.platform == "darwin":
+                subprocess.run(["open", os.path.expanduser(path)], check=False)
+            elif IS_WINDOWS:
+                os.startfile(os.path.expanduser(path))  # type: ignore[attr-defined]
+            else:
+                subprocess.run(["xdg-open", os.path.expanduser(path)], check=False)
+        except Exception as e:  # noqa: BLE001
+            messagebox.showwarning("打开失败", str(e))
+
+    def worker(src_dir: str, out_dir: str, recursive: bool,
+               fmt_key: str, want_tag: bool) -> None:
+        o = copy.copy(opts)
+        o.out_dir = out_dir
+        o.recursive = recursive
+        o.out_format = fmt_key
+        o.tag = want_tag
+        o.no_ffprobe = True
+        o.simple = True
+        old_out, old_err = sys.stdout, sys.stderr
+        sys.stdout = sys.stderr = _QWriter()  # type: ignore[assignment]
+        try:
+            probe_writable_dir(out_dir)
+            files = discover([src_dir], recursive)
+            msg_q.put(("total", len(files)))
+            if not files:
+                msg_q.put(("done", (0, 0, 0, 0)))
+                return
+            ctx = BatchContext(o)
+            ok = skip = fail = 0
+            try:
+                for i, f in enumerate(files, 1):
+                    msg_q.put(("cur", i, len(files), os.path.basename(f)))
+                    r = process_file(f, ctx, i, len(files))
+                    if r.status == "ok":
+                        ok += 1
+                    elif r.status == "skip":
+                        skip += 1
+                    elif r.status == "fail":
+                        fail += 1
+                    msg_q.put(("tick", i, len(files)))
+                    if ctx.stop:
+                        break
+            finally:
+                ctx.close()
+            msg_q.put(("done", (ok, skip, fail, ctx.api_calls)))
+        except Exception as e:  # noqa: BLE001  UI 不因异常消失
+            msg_q.put(("error", str(e)))
+        finally:
+            sys.stdout, sys.stderr = old_out, old_err
+            log_error("GUI 任务结束")
+
+    def start() -> None:
+        if running["on"]:
+            return
+        src_dir = os.path.abspath(os.path.expanduser(src_var.get().strip()))
+        out_dir = os.path.abspath(os.path.expanduser(out_var.get().strip()))
+        if not os.path.isdir(src_dir):
+            messagebox.showwarning("目录无效", f"音乐目录不存在：\n{src_dir}")
+            return
+        fmt_key = "auto"
+        for k, label in OUTPUT_FORMATS.items():
+            if label == fmt_var.get():
+                fmt_key = k
+                break
+        running["on"] = True
+        start_btn.configure(state="disabled")
+        prog.configure(value=0)
+        txt.configure(state="normal")
+        txt.delete("1.0", "end")
+        txt.configure(state="disabled")
+        ui_log(f"输入目录: {src_dir}", "dim")
+        ui_log(f"输出目录: {out_dir}", "dim")
+        status_var.set("正在扫描…")
+        threading.Thread(target=worker,
+                         args=(src_dir, out_dir, rec_var.get(), fmt_key, tag_var.get()),
+                         daemon=True).start()
+
+    start_btn.configure(command=start)
+    open_btn.configure(command=open_out_dir)
+
+    def poll() -> None:
+        try:
+            while True:
+                item = msg_q.get_nowait()
+                kind = item[0]
+                if kind == "log":
+                    ui_log(item[1], item[2])
+                elif kind == "total":
+                    total = item[1]
+                    prog.configure(maximum=max(total, 1), value=0)
+                    status_var.set(f"发现 {total} 个文件"
+                                   if total else "当前目录没有找到受支持的文件")
+                elif kind == "cur":
+                    i, total, name = item[1], item[2], item[3]
+                    status_var.set(f"[{i}/{total}] {name}")
+                elif kind == "tick":
+                    prog.configure(value=item[1])
+                elif kind == "done":
+                    ok, skip, fail, calls = item[1]
+                    prog.configure(value=prog.cget("maximum"))
+                    status_var.set(f"完成：成功 {ok}　跳过 {skip}　失败 {fail}　"
+                                   f"API 调用 {calls} 次")
+                    running["on"] = False
+                    start_btn.configure(state="normal")
+                elif kind == "error":
+                    ui_log(f"[错误] {item[1]}", "fail")
+                    status_var.set("任务失败，详见上方日志")
+                    running["on"] = False
+                    start_btn.configure(state="normal")
+        except queue.Empty:
+            pass
+        except Exception:  # noqa: BLE001  轮询不能中断
+            pass
+        root.after(80, poll)
+
+    def on_close() -> None:
+        if running["on"] and not messagebox.askokcancel(
+                "仍在解密", "任务还在进行，确定要退出吗？"):
+            return
+        root.destroy()
+
+    root.protocol("WM_DELETE_WINDOW", on_close)
+    root.after(80, poll)
+    # 冒烟测试/自动化用：设置 QQMUSIC_GUI_AUTOSTART=1 时自动开始
+    if os.environ.get("QQMUSIC_GUI_AUTOSTART") == "1":
+        root.after(300, start)
+    root.mainloop()
+    return 0
+
+
 def run_interactive(opts: argparse.Namespace) -> int:
     cli = InteractiveCli(opts)
     try:
@@ -2742,14 +3058,19 @@ def run_interactive(opts: argparse.Namespace) -> int:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    ensure_std_streams()
     opts = build_arg_parser().parse_args(argv)
     global API_PLATFORM
-    # 简化版二进制（进程名含 "simple"）且未指定其他模式时，默认进入简化流程
-    if not opts.simple:
+    # 简化版二进制（进程名含 "simple"）且未指定其他模式时，默认进入简化流程；
+    # GUI 二进制（进程名含 "ui"）同理默认进图形界面
+    if not opts.simple and not opts.gui:
         _act = (opts.interactive or opts.convert or opts.self_test or
                 opts.debug_tools or opts.list_playlists or opts.playlist or opts.favorites)
-        if not _act and "simple" in os.path.basename(sys.argv[0]).lower():
+        _name = os.path.basename(sys.argv[0]).lower()
+        if not _act and "simple" in _name:
             opts.simple = True
+        elif not _act and "ui" in _name:
+            opts.gui = True
     if opts.platform != "auto":
         API_PLATFORM = opts.platform
     if opts.proxy:
@@ -2795,6 +3116,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print(f"  rc={r.returncode} out={r.stdout[:80]!r} "
                       f"err={r.stderr[:120]!r}")
         return 0
+
+    if opts.gui:
+        return run_gui(opts)
 
     if opts.simple:
         return run_simple_mode(opts)
