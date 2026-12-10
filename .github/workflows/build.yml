@@ -92,12 +92,12 @@ jobs:
           "$BIN/ffmpeg" -version 2>&1 | head -3
           "$BIN/ffprobe" -version 2>&1 | head -1
 
-      - name: Build onefile binaries (PyInstaller)
+      - name: Build binaries (PyInstaller)
         shell: bash
         run: |
           set -euo pipefail
-          # ffmpeg/ffprobe 改为随 zip 外置（bin/），不再塞进单文件包：
-          # 这样每次启动只解压十几 MB 的 Python 运行时，不再为几十 MB 的 ffmpeg 等十几秒
+          # ffmpeg/ffprobe 不塞进单文件包，改为放在 .app 内部（Contents/MacOS/bin），
+          # 启动时只需解压十几 MB 的 Python 运行时，不再为几十 MB 的 ffmpeg 等十几秒
           pyinstaller --onefile --console --clean \
             --name qqmusic-decrypt-mac \
             qqmusic_decrypt.py
@@ -105,9 +105,11 @@ jobs:
           pyinstaller --onefile --console --clean \
             --name qqmusic-decrypt-mac-simple \
             qqmusic_decrypt.py
-          # 图形界面版（--gui：窗口里选目录、看进度和日志）
-          pyinstaller --onefile --windowed --clean \
-            --name qqmusic-decrypt-mac-ui \
+          # 图形界面版：进程名含 ui → 默认进 --gui
+          # 用 onedir 打包成 .app：没有 onefile 的解压步骤（启动更快），
+          # 且 sys.executable 指向 bundle 内真实路径，能正确找到 Contents/MacOS/bin 里的 ffmpeg
+          pyinstaller --onedir --windowed --clean \
+            --name QQMusicDecrypt-UI \
             qqmusic_decrypt.py
           ls -la dist/
 
@@ -119,10 +121,9 @@ jobs:
           arch -x86_64 dist/qqmusic-decrypt-mac --self-test
           arch -x86_64 dist/qqmusic-decrypt-mac-simple --self-test
           # UI 版是 windowed 构建：--self-test 静默运行，只验退出码
-          UI_BIN="dist/qqmusic-decrypt-mac-ui.app/Contents/MacOS/qqmusic-decrypt-mac-ui"
+          UI_BIN="dist/QQMusicDecrypt-UI.app/Contents/MacOS/QQMusicDecrypt-UI"
           ls -la "$UI_BIN"
           arch -x86_64 "$UI_BIN" --self-test
-          # 外置 ffmpeg 能被找到并通过
           echo "---- ffmpeg 外置自检 ----"
           "$PWD/bin/ffmpeg" -version | head -1
           QQMUSIC_FFMPEG="$PWD/bin/ffmpeg" arch -x86_64 dist/qqmusic-decrypt-mac-simple --self-test
@@ -132,14 +133,30 @@ jobs:
         run: |
           set -euo pipefail
           REL=release/qqmusic-decrypt-macos-x86_64
+          APP=dist/QQMusicDecrypt-UI.app
           mkdir -p "$REL"
-          cp dist/qqmusic-decrypt-mac dist/qqmusic-decrypt-mac-simple "$REL/"
-          cp -R dist/qqmusic-decrypt-mac-ui.app "$REL/"
-          # ffmpeg/ffprobe 与依赖 dylib 随包外置，程序会自动在自身同级或上层的 bin/ 里找
-          cp -R bin "$REL/"
-          cp qqmusic-decrypt-simple.command Start-Mac.command Open-GUI.command README.md DISCLAIMER.md TECHNICAL.md LICENSE "$REL/" 2>/dev/null || true
-          chmod +x "$REL/qqmusic-decrypt-mac" "$REL/qqmusic-decrypt-mac-simple" "$REL/qqmusic-decrypt-simple.command" "$REL/Start-Mac.command" "$REL/Open-GUI.command" "$REL/bin/ffmpeg" "$REL/bin/ffprobe" 2>/dev/null || true
-          chmod +x "$REL/qqmusic-decrypt-mac-ui.app/Contents/MacOS/qqmusic-decrypt-mac-ui" 2>/dev/null || true
+          rm -rf "$REL/QQMusicDecrypt-UI.app"
+          cp -R "$APP" "$REL/"
+
+          # 把 ffmpeg/ffprobe 与依赖 dylib 放进 bundle 内部：可执行文件同级 bin/
+          # （onefile bootloader 不会解压同级文件，启动仍然是秒开；程序也按这个路径查找）
+          mkdir -p "$REL/QQMusicDecrypt-UI.app/Contents/MacOS/bin"
+          cp -R bin/. "$REL/QQMusicDecrypt-UI.app/Contents/MacOS/bin/"
+
+          # Finder 里显示中文名，文件名保持 ASCII（避免 zip 内编码问题）
+          PLIST="$REL/QQMusicDecrypt-UI.app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string 'QQ音乐解密'" "$PLIST" 2>/dev/null \
+            || /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 'QQ音乐解密'" "$PLIST"
+
+          cp Open-GUI.command README.md DISCLAIMER.md TECHNICAL.md LICENSE "$REL/"
+          chmod +x "$REL/Open-GUI.command" 2>/dev/null || true
+          chmod +x "$REL/QQMusicDecrypt-UI.app/Contents/MacOS/QQMusicDecrypt-UI" 2>/dev/null || true
+          chmod +x "$REL/QQMusicDecrypt-UI.app/Contents/MacOS/bin/ffmpeg" \
+                   "$REL/QQMusicDecrypt-UI.app/Contents/MacOS/bin/ffprobe" 2>/dev/null || true
+
+          echo "---- release 目录 ----"
+          du -sh "$REL" "$REL/QQMusicDecrypt-UI.app"
+
           cd release
           rm -f qqmusic-decrypt-macos-x86_64.zip
           zip -qry qqmusic-decrypt-macos-x86_64.zip qqmusic-decrypt-macos-x86_64
