@@ -132,23 +132,22 @@ QUALITY_PLAIN = {
 DEFAULT_QUALITY = "flac,320,192,128,m4a"
 
 # 下载输出格式（auto=保持源格式；其余用内置 ffmpeg 转换）
+# 注意：不再提供 ogg / opus —— Ogg 容器兼容性差，源是 Ogg 时统一转成 FLAC（见 OGG_CONTAINER_EXTS）
 OUTPUT_FORMATS = {
     "auto": "保持源格式",
     "flac": "FLAC 无损",
     "mp3": "MP3 320kbps",
     "m4a": "AAC 256kbps",
-    "ogg": "Vorbis q5",
-    "opus": "Opus 192kbps",
     "wav": "WAV PCM 16bit",
 }
 CONVERT_ARGS = {
     "mp3": ["-codec:a", "libmp3lame", "-b:a", "320k"],
     "flac": ["-codec:a", "flac"],
     "m4a": ["-codec:a", "aac", "-b:a", "256k"],
-    "ogg": ["-codec:a", "libvorbis", "-q:a", "5"],
-    "opus": ["-codec:a", "libopus", "-b:a", "192k"],
     "wav": ["-codec:a", "pcm_s16le"],
 }
+# Ogg 容器的扩展名：不产出这类文件，一律转成 FLAC
+OGG_CONTAINER_EXTS = (".ogg", ".opus")
 
 if IS_WINDOWS:
     DEFAULT_DB = ""
@@ -1545,7 +1544,8 @@ def save_audio_with_conversion(audio: bytes, folder: Path, stem: str,
                                overwrite: bool) -> Tuple[Path, str]:
     """写入音频；want_ext 非 auto 时用内置 ffmpeg 转换。
 
-    返回 (最终路径, 备注)。转换失败会保留源格式并记录日志。
+    返回 (最终路径, 备注)。一般转换失败会保留源格式并记录日志；
+    但源是 Ogg 容器时不允许落盘 Ogg，转换失败直接抛错（见 OGG_CONTAINER_EXTS）。
     """
     final_ext = _dotless(src_ext if (not want_ext or want_ext == "auto") else want_ext)
     out_path = folder / f"{stem}.{final_ext}"
@@ -1560,6 +1560,13 @@ def save_audio_with_conversion(audio: bytes, folder: Path, stem: str,
         os.remove(src_tmp)
         return out_path, f" 转{final_ext.upper()}"
     except QmcError as ce:
+        if src_ext in OGG_CONTAINER_EXTS and final_ext == "flac":
+            # 不产出 Ogg：转失败宁可报错，也不退回去写 .ogg/.opus
+            try:
+                os.remove(src_tmp)
+            except OSError:
+                pass
+            raise QmcError(f"Ogg 转 FLAC 失败，已放弃输出 Ogg：{ce}") from ce
         log_warning(f"{stem}: 转换失败，保留源格式: {ce}")
         fallback = folder / f"{stem}.{_dotless(src_ext)}"
         n = 1
@@ -1788,9 +1795,10 @@ def process_file(path: str, ctx: BatchContext, idx: int, total: int) -> Result:
         title = f"{meta.singer} - {meta.name}".strip(" -") if meta else None
 
         # 重跑时先按后缀猜输出路径，已存在则直接 SKIP（省一次 API/解密）
+        # Ogg 源不再产出 .ogg，猜的是转好的 .flac
         _guess = {
-            ".mgg": ".ogg", ".mgg0": ".ogg", ".mgg1": ".ogg", ".mggl": ".ogg",
-            ".qmc2": ".ogg", ".qmcogg": ".ogg",
+            ".mgg": ".flac", ".mgg0": ".flac", ".mgg1": ".flac", ".mggl": ".flac",
+            ".qmc2": ".flac", ".qmcogg": ".flac",
             ".mflac": ".flac", ".mflac0": ".flac", ".mflac1": ".flac",
             ".qmcflac": ".flac", ".bkcflac": ".flac",
             ".qmc0": ".mp3", ".qmc3": ".mp3", ".bkcmp3": ".mp3",
@@ -1847,6 +1855,9 @@ def process_file(path: str, ctx: BatchContext, idx: int, total: int) -> Result:
             raise QmcError(f"期望无损文件却得到 MP3 签名（{out_ext}），可能用错 ekey")
 
         want_ext = str(getattr(opts, "out_format", "auto") or "auto")
+        # Ogg 容器（Vorbis/Opus）兼容性差，不产出 .ogg/.opus，统一转 FLAC
+        if want_ext == "auto" and out_ext in OGG_CONTAINER_EXTS:
+            want_ext = "flac"
         final_ext = _dotless(out_ext if want_ext == "auto" else want_ext)
         base_dir = Path(opts.out_dir if not opts.in_place else str(src.parent))
         stem = (src.name.rsplit(".", 1)[0] if opts.in_place

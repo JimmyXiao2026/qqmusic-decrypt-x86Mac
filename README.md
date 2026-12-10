@@ -73,7 +73,7 @@ python3 qqmusic_decrypt.py --playlist 9028251943 --playlist 8423995962
 # 9. 只下载指定音质（默认 flac,320,192,128,m4a；可选 flac/320/192/128/m4a/mp3-128/mp3-320）
 python3 qqmusic_decrypt.py --favorites --quality flac
 
-# 10. 下载后自动转格式（默认 auto=保持源格式；可选 auto/flac/mp3/m4a/ogg/opus/wav）
+# 10. 下载后自动转格式（默认 auto=保持源格式；可选 auto/flac/mp3/m4a/wav）
 python3 qqmusic_decrypt.py --favorites --format mp3
 
 # 11. 独立格式转换（普通音频文件/目录，内置 ffmpeg）
@@ -98,13 +98,22 @@ python3 qqmusic_decrypt.py --convert --format mp3 song.wav song.m4a
 解压后双击 **`QQMusicDecrypt-UI.app`** 即可（首次若被拦，先双击 `Open-GUI.command`，它负责去掉隔离标记）：
 
 - 「音乐目录」选要解密的文件夹，「输出目录」默认 `~/Music/QQMusicDecrypted`；
-- 可选输出格式（保持源格式 / FLAC / MP3 / M4A / OGG / Opus / WAV）、是否写标签、是否包含子目录；
+- 可选输出格式（保持源格式 / FLAC / MP3 / M4A / WAV）、是否写标签、是否包含子目录；
 - 点「开始解密」后，进度条 + 当前文件名 + 逐条日志（绿色成功、红色失败）实时显示，不用盯终端；
 - 解完点「打开输出目录」直接到文件夹。
 
 > `.app` 自带 ffmpeg（在 `Contents/MacOS/bin/`），可以单独拷给别人，不依赖同目录其他文件。
 > 首次双击若提示“无法打开/已损坏”：右键 → 打开 → 确认，或双击同目录的 `Open-GUI.command`。
 > 源码运行则 `python3 qqmusic_decrypt.py --gui`。
+
+### 关于 Ogg 输出
+
+不产出 `.ogg` / `.opus`（Ogg 容器，部分播放器、车机、剪辑软件兼容性差）：
+
+- 源文件是 Ogg（`.mgg`/`.mgg0`/`.mgg1`/`.qmcogg`/`.qmc2` 等）时，`--format auto` 会自动用内置 ffmpeg
+  转成 **FLAC** 输出，文件名同样是 `.flac`；
+- `--format ogg` / `--format opus` 已移除，传了会直接被参数校验拒绝；
+- 若转换失败（源文件损坏），该文件记为 **FAIL**，不会退回写成 `.ogg`——宁可失败也不产出 Ogg。
 
 ### macOS 打包版被 Gatekeeper 拦截的解决方法
 
@@ -136,7 +145,7 @@ chmod +x ~/Downloads/qqmusic-decrypt-macos-arm64/qqmusic-decrypt-mac
 | `--playlist TID` | 下载指定歌单（可重复） |
 | `--favorites` | 下载「我喜欢」 |
 | `--quality LIST` | 下载音质优先级，默认 `flac,320,192,128,m4a` |
-| `--format FMT` | 输出格式：`auto/flac/mp3/m4a/ogg/opus/wav`；作用于下载与本地解密产物（内置 ffmpeg 转换） |
+| `--format FMT` | 输出格式：`auto/flac/mp3/m4a/wav`；作用于下载与本地解密产物（内置 ffmpeg 转换）。**不提供 ogg/opus**：源是 Ogg 容器时一律转成 FLAC |
 | `--convert` | 独立转换模式：把 paths 里的普通音频转为 `--format` 指定格式 |
 | `--limit N` | 本地模式最多处理 N 个文件；歌单模式每歌单最多 N 首 |
 | `--out-dir DIR` | 输出目录（默认 `~/Music/QQMusicDecrypted`；歌单按「歌单名/」分子目录） |
