@@ -93,32 +93,56 @@ python3 qqmusic_decrypt.py --convert --format mp3 song.wav song.m4a
 
 > 简化版二进制与启动器已包含在 GitHub Releases 的 `qqmusic-decrypt-macos-x86_64.zip` 中。
 
-### 图形界面（推荐给不想看终端的）
+### 图形界面（两个版本，首次必须用终端执行一次启动脚本）
 
-解压后双击 **`QQMusicDecrypt-UI.app`** 即可（首次若被拦，先双击 `Open-GUI.command`，它负责去掉隔离标记）：
+打包好的 `.app` 没有 Apple 签名，从网上下载后会被 Gatekeeper 标记为“已损坏 / 无法验证开发者”。
+**所以第一次必须先手动执行一次启动脚本，否则 `.app` 双击是打不开的，这不是可选步骤。**
+
+步骤：
+
+1. 打开「终端」（Terminal）；
+2. `cd` 到解压出来的目录；
+3. 执行 `./Open-GUI.command`。
+
+假设解压到了下载目录，完整命令就是：
+
+```bash
+cd ~/Downloads/qqmusic-decrypt-macos-x86_64      # 允许 Ogg 版是 -ogg 结尾的目录
+./Open-GUI.command
+```
+
+脚本会去掉隔离标记、补上可执行位，然后打开界面。**跑过这一次之后，以后就可以直接双击 `.app` 了**，
+不用再进终端。
+
+窗口里能做的事：
 
 - 「音乐目录」选要解密的文件夹，「输出目录」默认 `~/Music/QQMusicDecrypted`；
-- 可选输出格式（保持源格式 / FLAC / MP3 / M4A / WAV）、是否写标签、是否包含子目录；
-- 点「开始解密」后，进度条 + 当前文件名 + 逐条日志（绿色成功、红色失败）实时显示，不用盯终端；
+- 可选输出格式、是否写标签、是否包含子目录；
+- 点「开始解密」后，进度条 + 当前文件名 + 逐条日志（绿色成功、红色失败）实时显示；
 - 解完点「打开输出目录」直接到文件夹。
 
 > `.app` 自带 ffmpeg（在 `Contents/MacOS/bin/`），可以单独拷给别人，不依赖同目录其他文件。
-> 首次双击若提示“无法打开/已损坏”：右键 → 打开 → 确认，或双击同目录的 `Open-GUI.command`。
+> 快捷键方式：在「终端」里拖入 `Open-GUI.command` 文件后回车，等价于执行它。
 > 源码运行则 `python3 qqmusic_decrypt.py --gui`。
 
-### 关于 Ogg 输出
+### 两个版本的区别（Ogg 输出策略）
 
-不产出 `.ogg` / `.opus`（Ogg 容器，部分播放器、车机、剪辑软件兼容性差）：
+| 包 | 行为 | 适合谁 |
+|---|---|---|
+| `qqmusic-decrypt-macos-x86_64.zip` | **不允许产出 Ogg**：源是 `.mgg`/`.mgg0`/`.mgg1`/`.qmcogg`/`.qmc2` 等 Ogg 容器时，自动转成 FLAC；格式列表里也没有 ogg / opus | 播放器、车机、剪辑软件要兼容 |
+| `qqmusic-decrypt-macos-x86_64-ogg.zip` | **不做限制**：Ogg 源原样输出 `.ogg`，格式列表里也有 ogg / opus 可选 | 想保留原格式、省体积 |
 
-- 源文件是 Ogg（`.mgg`/`.mgg0`/`.mgg1`/`.qmcogg`/`.qmc2` 等）时，`--format auto` 会自动用内置 ffmpeg
-  转成 **FLAC** 输出，文件名同样是 `.flac`；
-- `--format ogg` / `--format opus` 已移除，传了会直接被参数校验拒绝；
-- 若转换失败（源文件损坏），该文件记为 **FAIL**，不会退回写成 `.ogg`——宁可失败也不产出 Ogg。
+其余功能完全相同。两个包的程序名不同（`QQMusicDecrypt-UI` / `QQMusicDecrypt-UI-Ogg`），
+程序靠文件名里的 `ogg` 判断走哪套策略，也可以用环境变量 `QQMUSIC_ALLOW_OGG=1` 临时放开限制。
+
+**关于严格版的取舍**：Ogg Vorbis 是有损压缩，转成 FLAC 只是换容器，音质一点不会提升，体积会翻十几倍
+（实测 3 秒的 Ogg 约 9.8KB → FLAC 约 154KB）。转换失败的文件会记为 FAIL，绝不会退回写成 `.ogg`。
+如果只是自己听、机器上播放器支持 Ogg，用允许 Ogg 的版本更划算。
 
 ### macOS 打包版被 Gatekeeper 拦截的解决方法
 
-下载的 `qqmusic-decrypt-mac` 未签名，macOS 可能提示“已损坏/无法验证开发者/无法打开”。
-任选其一：
+下载的二进制未签名，macOS 可能提示“已损坏/无法验证开发者/无法打开”。
+`.app` 请直接用上面说的 `./Open-GUI.command` 处理；命令行二进制可任选其一：
 
 ```bash
 # 方法 1（推荐）：解除隔离属性后运行
@@ -200,24 +224,25 @@ chmod +x ~/Downloads/qqmusic-decrypt-macos-arm64/qqmusic-decrypt-mac
 | 包 | 内容 | 大小 |
 |---|---|---|
 | `release/qqmusic-decrypt-macos-arm64.zip` | macOS arm64 单文件 + 文档 | 23.6MB |
-| `qqmusic-decrypt-macos-x86_64.zip`（GitHub Actions 自动构建） | macOS Intel：自包含的 `QQMusicDecrypt-UI.app`（内含 ffmpeg）+ 启动器 + 文档 | ~90MB |
+| `qqmusic-decrypt-macos-x86_64.zip`（Actions 自动构建） | macOS Intel **严格版**：自包含的 `QQMusicDecrypt-UI.app`（内含 ffmpeg）+ 启动器 + 文档 | ~90MB |
+| `qqmusic-decrypt-macos-x86_64-ogg.zip`（Actions 自动构建） | macOS Intel **允许 Ogg 版**：`QQMusicDecrypt-UI-Ogg.app` + 启动器 + 文档 | ~90MB |
 | `release/qqmusic-decrypt-win64.zip` | Windows x64 单文件 exe + 文档 | 180MB |
 
-最新版（含 CI 自动构建的 macOS x86_64 包）请从 **GitHub Releases** 页下载，
-`qqmusic-decrypt-macos-x86_64.zip` 与 `SHA256SUMS.txt` 均为 release 资产。
+最新版（含 CI 自动构建的两个 macOS x86_64 包）请从 **GitHub Releases** 页下载，
+两个 zip 与 `SHA256SUMS.txt` 均为 release 资产。
 
 （校验和见 `release/SHA256SUMS.txt`）
 
-> ⚠️ **macOS 首次运行**：`.app` 未签名，会被 Gatekeeper 拦截。双击同目录的
-> `Open-GUI.command` 即可（已内置 `xattr -dr com.apple.quarantine` + `chmod +x`），
-> 或 Finder 右键 `.app` → 打开。详见上文“macOS 打包版被 Gatekeeper 拦截的解决方法”。
+> ⚠️ **macOS 首次运行必须走终端**：`.app` 未签名，直接双击会被 Gatekeeper 拦下。
+> 请打开「终端」，`cd` 到解压目录，执行 `./Open-GUI.command`。这一步不能跳过，
+> 执行过一次之后才能直接双击 `.app`。详见上文“图形界面”。
 
 解压后目录结构：
 
 ```
-qqmusic-decrypt-macos-x86_64/
+qqmusic-decrypt-macos-x86_64/          （允许 Ogg 版目录名带 -ogg 后缀）
 ├─ QQMusicDecrypt-UI.app    ← 双击即用；自带 ffmpeg（Contents/MacOS/bin/），可单独拷走
-├─ Open-GUI.command         ← 首次运行用它清隔离标记
+├─ Open-GUI.command         ← 首次必须终端执行它（cd 到本目录后 ./Open-GUI.command）
 └─ README / TECHNICAL / DISCLAIMER / LICENSE
 ```
 

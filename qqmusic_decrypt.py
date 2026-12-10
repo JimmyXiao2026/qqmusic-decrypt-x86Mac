@@ -131,8 +131,25 @@ QUALITY_PLAIN = {
 }
 DEFAULT_QUALITY = "flac,320,192,128,m4a"
 
+# Ogg 容器扩展名：严格版不产出这类文件，统一转成 FLAC
+OGG_CONTAINER_EXTS = (".ogg", ".opus")
+
+
+def _detect_allow_ogg() -> bool:
+    """是否允许产出 Ogg。
+
+    两个发行版靠进程名区分：文件名含 "ogg" 的（如 QQMusicDecrypt-UI-Ogg）允许产出
+    .ogg/.opus；不含的（QQMusicDecrypt-UI）一律转 FLAC。
+    也可用环境变量 QQMUSIC_ALLOW_OGG=1 临时放开。
+    """
+    if os.environ.get("QQMUSIC_ALLOW_OGG") == "1":
+        return True
+    return "ogg" in os.path.basename(sys.argv[0] or "").lower()
+
+
+ALLOW_OGG = _detect_allow_ogg()
+
 # 下载输出格式（auto=保持源格式；其余用内置 ffmpeg 转换）
-# 注意：不再提供 ogg / opus —— Ogg 容器兼容性差，源是 Ogg 时统一转成 FLAC（见 OGG_CONTAINER_EXTS）
 OUTPUT_FORMATS = {
     "auto": "保持源格式",
     "flac": "FLAC 无损",
@@ -146,8 +163,11 @@ CONVERT_ARGS = {
     "m4a": ["-codec:a", "aac", "-b:a", "256k"],
     "wav": ["-codec:a", "pcm_s16le"],
 }
-# Ogg 容器的扩展名：不产出这类文件，一律转成 FLAC
-OGG_CONTAINER_EXTS = (".ogg", ".opus")
+if ALLOW_OGG:
+    OUTPUT_FORMATS["ogg"] = "Vorbis q5"
+    OUTPUT_FORMATS["opus"] = "Opus 192kbps"
+    CONVERT_ARGS["ogg"] = ["-codec:a", "libvorbis", "-q:a", "5"]
+    CONVERT_ARGS["opus"] = ["-codec:a", "libopus", "-b:a", "192k"]
 
 if IS_WINDOWS:
     DEFAULT_DB = ""
@@ -1560,7 +1580,7 @@ def save_audio_with_conversion(audio: bytes, folder: Path, stem: str,
         os.remove(src_tmp)
         return out_path, f" 转{final_ext.upper()}"
     except QmcError as ce:
-        if src_ext in OGG_CONTAINER_EXTS and final_ext == "flac":
+        if not ALLOW_OGG and src_ext in OGG_CONTAINER_EXTS and final_ext == "flac":
             # 不产出 Ogg：转失败宁可报错，也不退回去写 .ogg/.opus
             try:
                 os.remove(src_tmp)
@@ -1795,15 +1815,17 @@ def process_file(path: str, ctx: BatchContext, idx: int, total: int) -> Result:
         title = f"{meta.singer} - {meta.name}".strip(" -") if meta else None
 
         # 重跑时先按后缀猜输出路径，已存在则直接 SKIP（省一次 API/解密）
-        # Ogg 源不再产出 .ogg，猜的是转好的 .flac
+        # 严格版（不允许 Ogg）里 Ogg 源预期产出 .flac；允许版仍预期 .ogg
         _guess = {
-            ".mgg": ".flac", ".mgg0": ".flac", ".mgg1": ".flac", ".mggl": ".flac",
-            ".qmc2": ".flac", ".qmcogg": ".flac",
+            ".mgg": ".ogg", ".mgg0": ".ogg", ".mgg1": ".ogg", ".mggl": ".ogg",
+            ".qmc2": ".ogg", ".qmcogg": ".ogg",
             ".mflac": ".flac", ".mflac0": ".flac", ".mflac1": ".flac",
             ".qmcflac": ".flac", ".bkcflac": ".flac",
             ".qmc0": ".mp3", ".qmc3": ".mp3", ".bkcmp3": ".mp3",
             ".tkm": ".m4a",
         }.get(info.ext)
+        if _guess == ".ogg" and not ALLOW_OGG:
+            _guess = ".flac"
         _want = str(getattr(opts, "out_format", "auto") or "auto")
         if _want != "auto":
             _guess = _want  # 指定了转换格式，按目标扩展名判断是否已转换过
@@ -1855,8 +1877,8 @@ def process_file(path: str, ctx: BatchContext, idx: int, total: int) -> Result:
             raise QmcError(f"期望无损文件却得到 MP3 签名（{out_ext}），可能用错 ekey")
 
         want_ext = str(getattr(opts, "out_format", "auto") or "auto")
-        # Ogg 容器（Vorbis/Opus）兼容性差，不产出 .ogg/.opus，统一转 FLAC
-        if want_ext == "auto" and out_ext in OGG_CONTAINER_EXTS:
+        # 严格版：Ogg 容器（Vorbis/Opus）兼容性差，不产出 .ogg/.opus，统一转 FLAC
+        if want_ext == "auto" and out_ext in OGG_CONTAINER_EXTS and not ALLOW_OGG:
             want_ext = "flac"
         final_ext = _dotless(out_ext if want_ext == "auto" else want_ext)
         base_dir = Path(opts.out_dir if not opts.in_place else str(src.parent))
@@ -2805,7 +2827,7 @@ def run_gui(opts: argparse.Namespace) -> int:
             break
 
     root = tk.Tk()
-    root.title("QQ 音乐解密")
+    root.title("QQ 音乐解密" + ("（允许 Ogg）" if ALLOW_OGG else ""))
     root.geometry("780x620")
     root.minsize(700, 540)
 

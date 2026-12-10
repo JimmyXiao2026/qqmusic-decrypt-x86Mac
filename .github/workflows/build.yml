@@ -105,11 +105,15 @@ jobs:
           pyinstaller --onefile --console --clean \
             --name qqmusic-decrypt-mac-simple \
             qqmusic_decrypt.py
-          # 图形界面版：进程名含 ui → 默认进 --gui
+          # 图形界面版（严格：不允许产出 Ogg）：进程名含 ui → 默认进 --gui
           # 用 onedir 打包成 .app：没有 onefile 的解压步骤（启动更快），
           # 且 sys.executable 指向 bundle 内真实路径，能正确找到 Contents/MacOS/bin 里的 ffmpeg
           pyinstaller --onedir --windowed --clean \
             --name QQMusicDecrypt-UI \
+            qqmusic_decrypt.py
+          # 图形界面版（允许 Ogg）：进程名含 ogg → ALLOW_OGG=True，保留 .ogg/.opus 输出
+          pyinstaller --onedir --windowed --clean \
+            --name QQMusicDecrypt-UI-Ogg \
             qqmusic_decrypt.py
           ls -la dist/
 
@@ -121,47 +125,53 @@ jobs:
           arch -x86_64 dist/qqmusic-decrypt-mac --self-test
           arch -x86_64 dist/qqmusic-decrypt-mac-simple --self-test
           # UI 版是 windowed 构建：--self-test 静默运行，只验退出码
-          UI_BIN="dist/QQMusicDecrypt-UI.app/Contents/MacOS/QQMusicDecrypt-UI"
-          ls -la "$UI_BIN"
-          arch -x86_64 "$UI_BIN" --self-test
+          STRICT_BIN="dist/QQMusicDecrypt-UI.app/Contents/MacOS/QQMusicDecrypt-UI"
+          OGG_BIN="dist/QQMusicDecrypt-UI-Ogg.app/Contents/MacOS/QQMusicDecrypt-UI-Ogg"
+          ls -la "$STRICT_BIN" "$OGG_BIN"
+          arch -x86_64 "$STRICT_BIN" --self-test
+          arch -x86_64 "$OGG_BIN" --self-test
           echo "---- ffmpeg 外置自检 ----"
           "$PWD/bin/ffmpeg" -version | head -1
           QQMUSIC_FFMPEG="$PWD/bin/ffmpeg" arch -x86_64 dist/qqmusic-decrypt-mac-simple --self-test
 
-      - name: Package release zip
+      - name: Package release zips (strict + allow-ogg)
         shell: bash
         run: |
           set -euo pipefail
-          REL=release/qqmusic-decrypt-macos-x86_64
-          APP=dist/QQMusicDecrypt-UI.app
-          mkdir -p "$REL"
-          rm -rf "$REL/QQMusicDecrypt-UI.app"
-          cp -R "$APP" "$REL/"
 
-          # 把 ffmpeg/ffprobe 与依赖 dylib 放进 bundle 内部：可执行文件同级 bin/
-          # （onefile bootloader 不会解压同级文件，启动仍然是秒开；程序也按这个路径查找）
-          mkdir -p "$REL/QQMusicDecrypt-UI.app/Contents/MacOS/bin"
-          cp -R bin/. "$REL/QQMusicDecrypt-UI.app/Contents/MacOS/bin/"
+          pack() {
+            local DEST="$1" APPNAME="$2" DISPLAY="$3"
+            rm -rf "$DEST"
+            mkdir -p "$DEST"
+            cp -R "dist/$APPNAME.app" "$DEST/"
 
-          # Finder 里显示中文名，文件名保持 ASCII（避免 zip 内编码问题）
-          PLIST="$REL/QQMusicDecrypt-UI.app/Contents/Info.plist"
-          /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string 'QQ音乐解密'" "$PLIST" 2>/dev/null \
-            || /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 'QQ音乐解密'" "$PLIST"
+            # ffmpeg/ffprobe 与依赖 dylib 放进 bundle 内部：可执行文件同级 bin/
+            mkdir -p "$DEST/$APPNAME.app/Contents/MacOS/bin"
+            cp -R bin/. "$DEST/$APPNAME.app/Contents/MacOS/bin/"
 
-          cp Open-GUI.command README.md DISCLAIMER.md TECHNICAL.md LICENSE "$REL/"
-          chmod +x "$REL/Open-GUI.command" 2>/dev/null || true
-          chmod +x "$REL/QQMusicDecrypt-UI.app/Contents/MacOS/QQMusicDecrypt-UI" 2>/dev/null || true
-          chmod +x "$REL/QQMusicDecrypt-UI.app/Contents/MacOS/bin/ffmpeg" \
-                   "$REL/QQMusicDecrypt-UI.app/Contents/MacOS/bin/ffprobe" 2>/dev/null || true
+            # Finder 里显示中文名，文件名保持 ASCII（避免 zip 内编码问题）
+            local PLIST="$DEST/$APPNAME.app/Contents/Info.plist"
+            /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string '$DISPLAY'" "$PLIST" 2>/dev/null \
+              || /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName '$DISPLAY'" "$PLIST"
 
-          echo "---- release 目录 ----"
-          du -sh "$REL" "$REL/QQMusicDecrypt-UI.app"
+            cp Open-GUI.command README.md DISCLAIMER.md TECHNICAL.md LICENSE "$DEST/"
+            chmod +x "$DEST/Open-GUI.command" 2>/dev/null || true
+            chmod +x "$DEST/$APPNAME.app/Contents/MacOS/$APPNAME" 2>/dev/null || true
+            chmod +x "$DEST/$APPNAME.app/Contents/MacOS/bin/ffmpeg" \
+                     "$DEST/$APPNAME.app/Contents/MacOS/bin/ffprobe" 2>/dev/null || true
+            echo "---- $DEST ----"
+            du -sh "$DEST"
+          }
+
+          pack release/qqmusic-decrypt-macos-x86_64     QQMusicDecrypt-UI     "QQ音乐解密"
+          pack release/qqmusic-decrypt-macos-x86_64-ogg QQMusicDecrypt-UI-Ogg "QQ音乐解密（允许Ogg）"
 
           cd release
-          rm -f qqmusic-decrypt-macos-x86_64.zip
+          rm -f ./*.zip
           zip -qry qqmusic-decrypt-macos-x86_64.zip qqmusic-decrypt-macos-x86_64
-          sum=$(shasum -a 256 qqmusic-decrypt-macos-x86_64.zip | awk '{print $1}')
-          printf '%s  %s\n' "$sum" "qqmusic-decrypt-macos-x86_64.zip" | tee SHA256SUMS.txt
+          zip -qry qqmusic-decrypt-macos-x86_64-ogg.zip qqmusic-decrypt-macos-x86_64-ogg
+          ls -lh ./*.zip
+          shasum -a 256 ./*.zip | tee SHA256SUMS.txt
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -169,4 +179,5 @@ jobs:
           name: qqmusic-decrypt-macos-x86_64
           path: |
             release/qqmusic-decrypt-macos-x86_64.zip
+            release/qqmusic-decrypt-macos-x86_64-ogg.zip
             release/SHA256SUMS.txt
