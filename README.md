@@ -111,8 +111,10 @@ cd ~/Downloads/qqmusic-decrypt-macos-x86_64
 ./Open-GUI.command
 ```
 
-脚本会做三件事：去掉隔离标记、把 `.app` **安装到「应用程序」文件夹**（`/Applications` 不可写时退回
-`~/Applications`）、打开界面。装好之后从启动台或「应用程序」里直接打开就行，解压目录可以整个删掉
+脚本会做四件事：去掉隔离标记、把 `.app` **安装到「应用程序」文件夹**（`/Applications` 不可写时退回
+`~/Applications`）、把 app 注册给系统（启动台/聚焦立刻能搜到）、打开界面。安装过程每一步都会在终端里
+打印结果，同一份记录写进 `~/Library/Application Support/QQMusicDecrypt/install.log`——装完找不到 app
+就看这个文件。装好之后从启动台或「应用程序」里直接打开就行，解压目录可以整个删掉
 （界面第一次打开时会问你要不要顺手清掉）。
 
 窗口里能做的事：

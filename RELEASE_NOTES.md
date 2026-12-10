@@ -12,8 +12,16 @@ cd ~/Downloads/qqmusic-decrypt-macos-x86_64
 ./Open-GUI.command
 ```
 
-脚本会去掉隔离标记、补上可执行位，**把 `.app` 安装到「应用程序」文件夹**，然后把界面打开。
+脚本会去掉隔离标记、补上可执行位，**把 `.app` 安装到「应用程序」文件夹**，注册给系统，然后把界面打开。
+每一步都在终端里打印结果，日志同时写到 `~/Library/Application Support/QQMusicDecrypt/install.log`。
 装好之后从启动台或「应用程序」里直接打开就行，解压目录可以整个删掉（界面第一次打开时会问你删不删）。
+
+## v1.4.1 修复
+
+- **安装不再静默失败**：`Open-GUI.command` 每一步都打印结果，`ditto` 失败自动改用 `cp -R`，复制后校验 `Contents/MacOS` 是否完整；旧版把错误全丢进 `/dev/null`，装不上时终端只留一句「可能没有权限」。
+- **安装后用 `lsregister` 注册 app**：以前装进「应用程序」后启动台/聚焦要等系统自己扫，可能几分钟内搜不到，看起来像没装上。
+- **窗口自动置前**：从 Finder / 终端启动时把主窗口 `lift` + 短暂置顶 + 取焦点，「装完没反应」里有一半是窗口开在别的窗口后面。
+- **安装日志**：统一写到 `~/Library/Application Support/QQMusicDecrypt/install.log`，出问题直接看这个文件。
 
 ## 只有一个包，两个开关
 

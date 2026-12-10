@@ -3294,7 +3294,7 @@ def run_simple_mode(opts: argparse.Namespace) -> int:
 # 版本 / 自动更新 / 遗留文件清理
 # ----------------------------------------------------------------------------
 
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 GITHUB_REPO = "JimmyXiao2026/qqmusic-decrypt-x86Mac"
 RELEASE_LATEST_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASE_PAGE = f"https://github.com/{GITHUB_REPO}/releases/latest"
@@ -3835,6 +3835,7 @@ def run_gui(opts: argparse.Namespace) -> int:
         y = root.winfo_rooty() + (root.winfo_height() - dlg.winfo_height()) // 3
         dlg.geometry(f"+{max(x, 0)}+{max(y, 0)}")
         dlg.grab_set()
+        dlg.lift()
         dlg.focus_force()
 
     class _QWriter:
@@ -4123,6 +4124,18 @@ def run_gui(opts: argparse.Namespace) -> int:
         except Exception as e:  # noqa: BLE001  向导失败不能拖死主窗口
             log_warning(f"首次使用流程异常（忽略）: {e}")
 
+    def raise_window() -> None:
+        """从 Finder / .command 里启动时把窗口顶到最前，避免「打开了却看不到」。"""
+        try:
+            root.deiconify()
+            root.lift()
+            root.attributes("-topmost", True)
+            root.after(700, lambda: root.attributes("-topmost", False))
+            root.focus_force()
+        except Exception:  # noqa: BLE001  置前失败不影响使用
+            pass
+
+    root.after(120, raise_window)
     root.after(250, first_time_flow)
     # 冒烟测试/自动化用：设置 QQMUSIC_GUI_AUTOSTART=1 时自动开始
     if os.environ.get("QQMUSIC_GUI_AUTOSTART") == "1":
