@@ -157,7 +157,38 @@ CONFIG_DEFAULTS: Dict[str, Any] = {
     "allow_ogg": False,        # 是否允许产出 .ogg/.opus（默认不允许，一律转 FLAC）
     "delete_source": False,    # 转换成功后是否把原文件移进废纸篓
     "first_run_done": False,   # 首次使用向导是否已展示
+    "dark_mode": None,         # 深色模式：None=跟随系统，True/False=用户手动指定
 }
+
+
+def system_is_dark() -> bool:
+    """系统当前是不是深色模式（macOS 读 AppleInterfaceStyle，Windows 读注册表）。"""
+    if sys.platform == "darwin":
+        try:
+            r = subprocess.run(["defaults", "read", "-g", "AppleInterfaceStyle"],
+                               capture_output=True, text=True, timeout=2, check=False)
+            return "dark" in (r.stdout or "").strip().lower()
+        except Exception:  # noqa: BLE001  读不到就当浅色
+            return False
+    if IS_WINDOWS:
+        try:
+            import winreg
+
+            with winreg.OpenKey(
+                    winreg.HKEY_CURRENT_USER,
+                    r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
+                return int(winreg.QueryValueEx(k, "AppsUseLightTheme")[0]) == 0
+        except Exception:  # noqa: BLE001
+            return False
+    return False
+
+
+def resolve_dark_mode() -> bool:
+    """设置里指定了就按设置，没指定就跟随系统。"""
+    v = config_get("dark_mode", None)
+    if isinstance(v, bool):
+        return v
+    return system_is_dark()
 
 
 def load_config() -> Dict[str, Any]:
@@ -170,7 +201,11 @@ def load_config() -> Dict[str, Any]:
         if isinstance(data, dict):
             for k in CONFIG_DEFAULTS:
                 if k in data:
-                    cfg[k] = bool(data[k])
+                    if k == "dark_mode":
+                        # 三态：true / false / null（跟随系统）
+                        cfg[k] = data[k] if isinstance(data[k], bool) else None
+                    else:
+                        cfg[k] = bool(data[k])
     except (OSError, ValueError):
         pass  # 没设置文件 / 文件损坏 → 用默认值，不影响启动
     return cfg
@@ -2518,6 +2553,16 @@ def run_self_test() -> None:
         assert ALLOW_OGG is False
         assert "ogg" not in visible_formats(), "不允许 Ogg 时下拉里不该有 ogg"
         assert save_config(CONFIG) is True
+        # 深色模式三态：None 跟随系统、True/False 固定，且能正确落盘回读
+        assert "dark_mode" in CONFIG_DEFAULTS
+        config_set("dark_mode", None)
+        assert load_config()["dark_mode"] is None, "跟随系统（null）没有保存成 null"
+        assert isinstance(resolve_dark_mode(), bool), "resolve_dark_mode 必须返回布尔"
+        config_set("dark_mode", True)
+        assert load_config()["dark_mode"] is True
+        assert resolve_dark_mode() is True, "固定深色时不该跟随系统"
+        config_set("dark_mode", False)
+        assert resolve_dark_mode() is False, "固定浅色时不该跟随系统"
         print("  设置读写 / Ogg 开关: OK")
     finally:
         # 还原成自测前的设置，别把用户的勾选改掉
@@ -3294,7 +3339,7 @@ def run_simple_mode(opts: argparse.Namespace) -> int:
 # 版本 / 自动更新 / 遗留文件清理
 # ----------------------------------------------------------------------------
 
-APP_VERSION = "1.4.1"
+APP_VERSION = "1.5.0"
 GITHUB_REPO = "JimmyXiao2026/qqmusic-decrypt-x86Mac"
 RELEASE_LATEST_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASE_PAGE = f"https://github.com/{GITHUB_REPO}/releases/latest"
@@ -3604,6 +3649,90 @@ def run_gui(opts: argparse.Namespace) -> int:
     except tk.TclError:
         pass
 
+    # ---- 配色：浅色 / 深色两套，apply_theme 统一切换 ----
+    P_LIGHT = {
+        "bg": "#f4f4f6", "fg": "#1d1d1f", "field": "#ffffff", "border": "#c9c9cf",
+        "btn": "#ffffff", "btn_active": "#ececf0", "btn_press": "#dedee3",
+        "txt_bg": "#ffffff", "txt_fg": "#22222a", "accent": "#0071e3",
+        "ok": "#1a7f37", "fail": "#c62828", "dim": "#777777", "muted": "#666666",
+    }
+    P_DARK = {
+        "bg": "#1c1c1e", "fg": "#e9e9ec", "field": "#2c2c2e", "border": "#3a3a3c",
+        "btn": "#333335", "btn_active": "#3f3f42", "btn_press": "#48484b",
+        "txt_bg": "#141416", "txt_fg": "#e9e9ec", "accent": "#0a84ff",
+        "ok": "#4ade80", "fail": "#ff6b6b", "dim": "#8e8e93", "muted": "#98989d",
+    }
+    # 这两个控件在 apply_theme 之后才创建，用字典占位
+    txt_ref: Dict[str, Any] = {"w": None}
+    ver_ref: Dict[str, Any] = {"w": None}
+    cur_pal: Dict[str, Any] = {"p": P_LIGHT}   # 当前生效的调色板（Toplevel 要用）
+
+    def apply_theme(dark: bool) -> None:
+        """整体切换浅色/深色：ttk 样式 + 日志区 + 文字颜色。"""
+        p = P_DARK if dark else P_LIGHT
+        cur_pal["p"] = p
+        try:
+            root.configure(bg=p["bg"])
+            style.configure(".", background=p["bg"], foreground=p["fg"],
+                            fieldbackground=p["field"], bordercolor=p["border"],
+                            lightcolor=p["bg"], darkcolor=p["bg"],
+                            troughcolor=p["field"], focuscolor=p["accent"])
+            style.configure("TFrame", background=p["bg"])
+            style.configure("TLabel", background=p["bg"], foreground=p["fg"])
+            style.configure("TCheckbutton", background=p["bg"], foreground=p["fg"],
+                            indicatorcolor=p["accent"],
+                            indicatorbackground=p["field"],
+                            indicatorforeground=p["fg"],
+                            upperbordercolor=p["border"],
+                            lowerbordercolor=p["border"])
+            style.map("TCheckbutton",
+                      background=[("active", p["bg"])],
+                      indicatorbackground=[("selected", p["accent"]),
+                                           ("active", p["field"])],
+                      indicatorforeground=[("selected", "#ffffff")],
+                      foreground=[("disabled", p["dim"])])
+            style.configure("TButton", background=p["btn"], foreground=p["fg"],
+                            bordercolor=p["border"], relief="flat")
+            style.map("TButton",
+                      background=[("pressed", p["btn_press"]), ("active", p["btn_active"]),
+                                  ("disabled", p["bg"])],
+                      foreground=[("disabled", p["dim"])])
+            style.configure("TEntry", fieldbackground=p["field"], foreground=p["fg"],
+                            bordercolor=p["border"], insertcolor=p["fg"])
+            style.map("TEntry", fieldbackground=[("readonly", p["field"])])
+            style.configure("TCombobox", fieldbackground=p["field"], background=p["btn"],
+                            foreground=p["fg"], arrowcolor=p["fg"],
+                            bordercolor=p["border"], selectbackground=p["field"],
+                            selectforeground=p["fg"])
+            style.map("TCombobox",
+                      fieldbackground=[("readonly", p["field"])],
+                      background=[("readonly", p["btn"]), ("active", p["btn_active"])],
+                      arrowcolor=[("active", p["fg"])],
+                      foreground=[("readonly", p["fg"])])
+            root.option_add("*TCombobox*Listbox.background", p["field"])
+            root.option_add("*TCombobox*Listbox.foreground", p["fg"])
+            root.option_add("*TCombobox*Listbox.selectBackground", p["accent"])
+            root.option_add("*TCombobox*Listbox.selectForeground", "#ffffff")
+            style.configure("TProgressbar", background=p["accent"], troughcolor=p["field"],
+                            bordercolor=p["border"], lightcolor=p["accent"],
+                            darkcolor=p["accent"], thickness=10)
+            style.configure("TScrollbar", background=p["btn"], troughcolor=p["bg"],
+                            bordercolor=p["bg"], arrowcolor=p["fg"])
+            style.map("TScrollbar", background=[("active", p["btn_active"])])
+            w = txt_ref["w"]
+            if w is not None:
+                w.configure(bg=p["txt_bg"], fg=p["txt_fg"], insertbackground=p["fg"],
+                            selectbackground=p["accent"], selectforeground="#ffffff",
+                            highlightbackground=p["border"], highlightcolor=p["accent"])
+                w.tag_configure("ok", foreground=p["ok"])
+                w.tag_configure("fail", foreground=p["fail"])
+                w.tag_configure("dim", foreground=p["dim"])
+            vl = ver_ref["w"]
+            if vl is not None:
+                vl.configure(foreground=p["muted"])
+        except tk.TclError:
+            pass
+
     src_var = tk.StringVar(value=start_dir)
     _init_out = os.path.abspath(os.path.expanduser(
         str(getattr(opts, "out_dir", "") or DEFAULT_OUT_DIR)))
@@ -3674,6 +3803,17 @@ def run_gui(opts: argparse.Namespace) -> int:
     ttk.Checkbutton(opt, text="写入标签", variable=tag_var).pack(side="left", padx=(0, 18))
     ttk.Checkbutton(opt, text="包含子目录", variable=rec_var).pack(side="left")
 
+    # 深色模式：初值按设置（没设置过就跟系统），勾一下立即生效并记住
+    dark_var = tk.BooleanVar(value=resolve_dark_mode())
+
+    def toggle_dark() -> None:
+        config_set("dark_mode", bool(dark_var.get()))
+        apply_theme(bool(dark_var.get()))
+        status_var.set("已切换到深色模式" if dark_var.get() else "已切换到浅色模式")
+
+    ttk.Checkbutton(opt, text="深色模式", variable=dark_var,
+                    command=toggle_dark).pack(side="right")
+
     # 设置行：两项都即时生效并写进设置文件，下次打开保持
     pref = ttk.Frame(frame)
     pref.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(0, 2))
@@ -3715,8 +3855,9 @@ def run_gui(opts: argparse.Namespace) -> int:
     ttk.Checkbutton(upd_box, text="启动时检查更新", variable=auto_upd_var,
                     command=lambda: auto_upd_var.get() and check_update(False)
                     ).pack(side="right")
-    ttk.Label(upd_box, text=f"v{APP_VERSION}",
-              foreground="#666666").pack(side="right", padx=(0, 10))
+    ver_lbl = ttk.Label(upd_box, text=f"v{APP_VERSION}", foreground="#666666")
+    ver_lbl.pack(side="right", padx=(0, 10))
+    ver_ref["w"] = ver_lbl
 
     open_btn = ttk.Button(bar, text="打开输出目录")
     open_btn.pack(side="left", padx=8)
@@ -3744,6 +3885,8 @@ def run_gui(opts: argparse.Namespace) -> int:
     txt.tag_configure("ok", foreground="#1a7f37")
     txt.tag_configure("fail", foreground="#c62828")
     txt.tag_configure("dim", foreground="#777777")
+    txt_ref["w"] = txt
+    apply_theme(bool(dark_var.get()))
 
     msg_q: "queue.Queue" = queue.Queue()
     running = {"on": False}
@@ -3798,6 +3941,7 @@ def run_gui(opts: argparse.Namespace) -> int:
         dlg.title("初次使用")
         dlg.transient(root)
         dlg.resizable(False, False)
+        dlg.configure(bg=cur_pal["p"]["bg"])
         body = ttk.Frame(dlg, padding=18)
         body.pack(fill="both", expand=True)
         ttk.Label(body, text="欢迎使用 QQ 音乐解密",
@@ -4135,7 +4279,20 @@ def run_gui(opts: argparse.Namespace) -> int:
         except Exception:  # noqa: BLE001  置前失败不影响使用
             pass
 
+    def watch_system_theme() -> None:
+        """设置里没固定深浅色时，跟着系统外观实时切换（系统切浅色，界面跟着变）。"""
+        try:
+            if config_get("dark_mode", None) is None:
+                d = system_is_dark()
+                if d != bool(dark_var.get()):
+                    dark_var.set(d)
+                    apply_theme(d)
+        except Exception:  # noqa: BLE001  探测失败不影响使用
+            pass
+        root.after(5000, watch_system_theme)
+
     root.after(120, raise_window)
+    root.after(1000, watch_system_theme)
     root.after(250, first_time_flow)
     # 冒烟测试/自动化用：设置 QQMUSIC_GUI_AUTOSTART=1 时自动开始
     if os.environ.get("QQMUSIC_GUI_AUTOSTART") == "1":

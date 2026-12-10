@@ -10,3 +10,8 @@
 *.txt     text eol=lf
 *.json    text eol=lf
 *.spec    text eol=lf
+
+# 图标等二进制资源按原样存取，不能被换行转换
+*.png     binary
+*.ico     binary
+*.icns    binary

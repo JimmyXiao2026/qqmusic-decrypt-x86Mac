@@ -149,6 +149,26 @@ jobs:
           "$BIN/ffmpeg" -version 2>&1 | head -3
           "$BIN/ffprobe" -version 2>&1 | head -1
 
+      - name: Make app icon (.icns)
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=assets/icon_1024.png
+          [ -f "$SRC" ] || { echo "缺图标源文件 $SRC"; exit 1; }
+          # 放到 runner 临时目录：PyInstaller --clean 会清理 build/，图标不能在它下面
+          WORK="${RUNNER_TEMP:-/tmp}/iconwork"
+          rm -rf "$WORK"
+          mkdir -p "$WORK/icon.iconset"
+          for s in 16 32 128 256 512; do
+            sips -z $s $s "$SRC" --out "$WORK/icon.iconset/icon_${s}x${s}.png" >/dev/null
+            d=$((s * 2))
+            sips -z $d $d "$SRC" --out "$WORK/icon.iconset/icon_${s}x${s}@2x.png" >/dev/null
+          done
+          iconutil -c icns "$WORK/icon.iconset" -o "$WORK/icon.icns"
+          ls -l "$WORK/icon.icns"
+          file "$WORK/icon.icns"
+          echo "ICNS_PATH=$WORK/icon.icns" >> "$GITHUB_ENV"
+
       - name: Build binaries (PyInstaller)
         shell: bash
         run: |
@@ -167,6 +187,7 @@ jobs:
           # 且 sys.executable 指向 bundle 内真实路径，能正确找到 Contents/MacOS/bin 里的 ffmpeg
           pyinstaller --onedir --windowed --clean \
             --name QQMusicDecrypt-UI \
+            --icon "$ICNS_PATH" \
             qqmusic_decrypt.py
           ls -la dist/
 
@@ -199,6 +220,13 @@ jobs:
           find "$a" \( -name '_tkinter*.so' -o -name 'libtk*' -o -name 'libtcl*' -o -name 'tcl*' \) -maxdepth 7 | head -12
           find "$a" -name '*tkinter*' | grep -q . || { echo "缺 tkinter：$a"; exit 1; }
           find "$a" \( -name 'libtk*' -o -name 'libtcl*' \) | grep -q . || { echo "缺 Tcl/Tk 库：$a"; exit 1; }
+          echo "-- 图标 --"
+          ICON_NAME="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$a/Contents/Info.plist" 2>/dev/null || true)"
+          echo "CFBundleIconFile=$ICON_NAME"
+          [ -n "$ICON_NAME" ] || { echo "Info.plist 里没有 CFBundleIconFile"; exit 1; }
+          case "$ICON_NAME" in *.icns) ;; *) ICON_NAME="$ICON_NAME.icns" ;; esac
+          ls -l "$a/Contents/Resources/$ICON_NAME"
+          [ -s "$a/Contents/Resources/$ICON_NAME" ] || { echo "图标文件缺失：$ICON_NAME"; exit 1; }
 
       - name: Package release zip (single app)
         shell: bash
