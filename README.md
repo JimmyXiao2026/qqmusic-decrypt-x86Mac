@@ -169,7 +169,7 @@ chmod +x ~/Downloads/qqmusic-decrypt-macos-arm64/qqmusic-decrypt-mac
 | `--playlist TID` | 下载指定歌单（可重复） |
 | `--favorites` | 下载「我喜欢」 |
 | `--quality LIST` | 下载音质优先级，默认 `flac,320,192,128,m4a` |
-| `--format FMT` | 输出格式：`auto/flac/mp3/m4a/wav`；作用于下载与本地解密产物（内置 ffmpeg 转换）。**不提供 ogg/opus**：源是 Ogg 容器时一律转成 FLAC |
+| `--format FMT` | 输出格式：`auto/flac/mp3/m4a/wav`；作用于下载与本地解密产物（内置 ffmpeg 转换）。严格版**不提供 ogg/opus**（源是 Ogg 容器时一律转 FLAC）；允许 Ogg 版额外提供 `ogg`/`opus` |
 | `--convert` | 独立转换模式：把 paths 里的普通音频转为 `--format` 指定格式 |
 | `--limit N` | 本地模式最多处理 N 个文件；歌单模式每歌单最多 N 首 |
 | `--out-dir DIR` | 输出目录（默认 `~/Music/QQMusicDecrypted`；歌单按「歌单名/」分子目录） |
@@ -224,8 +224,8 @@ chmod +x ~/Downloads/qqmusic-decrypt-macos-arm64/qqmusic-decrypt-mac
 | 包 | 内容 | 大小 |
 |---|---|---|
 | `release/qqmusic-decrypt-macos-arm64.zip` | macOS arm64 单文件 + 文档 | 23.6MB |
-| `qqmusic-decrypt-macos-x86_64.zip`（Actions 自动构建） | macOS Intel **严格版**：自包含的 `QQMusicDecrypt-UI.app`（内含 ffmpeg）+ 启动器 + 文档 | ~90MB |
-| `qqmusic-decrypt-macos-x86_64-ogg.zip`（Actions 自动构建） | macOS Intel **允许 Ogg 版**：`QQMusicDecrypt-UI-Ogg.app` + 启动器 + 文档 | ~90MB |
+| `qqmusic-decrypt-macos-x86_64.zip`（Actions 自动构建） | macOS Intel **严格版**：自包含的 `QQMusicDecrypt-UI.app`（内含 ffmpeg）+ 启动器 + 文档 | ~65MB |
+| `qqmusic-decrypt-macos-x86_64-ogg.zip`（Actions 自动构建） | macOS Intel **允许 Ogg 版**：`QQMusicDecrypt-UI-Ogg.app` + 启动器 + 文档 | ~65MB |
 | `release/qqmusic-decrypt-win64.zip` | Windows x64 单文件 exe + 文档 | 180MB |
 
 最新版（含 CI 自动构建的两个 macOS x86_64 包）请从 **GitHub Releases** 页下载，
