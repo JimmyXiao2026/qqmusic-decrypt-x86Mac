@@ -21,6 +21,8 @@ cd ~/Downloads/qqmusic-decrypt-macos-x86_64
 - **换了应用图标**：紫粉渐变的双八分音符，随包内置 `.icns`（16 到 1024 全尺寸），装进「应用程序」后 Dock 和启动台都显示新图标，不再是 PyInstaller 默认图标。
 - **新增深色模式**：界面右上角「深色模式」勾选框，一键切换整套配色（窗口、输入框、按钮、下拉框、进度条、滚动条、日志区文字颜色都跟着变）。首次打开按系统外观决定；没手动改过时跟随系统，系统切深色界面 5 秒内自动跟着变；手动改过就固定，写进 `config.json` 的 `dark_mode`。
 - 窗口标题、`--version` 同步为 1.5.0。
+- 深色模式判断用 `defaults read -g AppleInterfaceStyle`（深色返回 `Dark`，浅色该键不存在），不弹自动化授权框、不引入 PyObjC；每 5 秒跟一次系统外观，手动勾过之后就不再跟随。
+- `Open-GUI.command` 与 v1.4.1 完全相同（安装 → 注册 → 打开，日志在 `~/Library/Application Support/QQMusicDecrypt/install.log`），这一版没有改动安装逻辑。
 
 ## v1.4.1 修复
 
@@ -35,9 +37,10 @@ cd ~/Downloads/qqmusic-decrypt-macos-x86_64
 |---|---|---|
 | 允许产出 Ogg / Opus | 关 | 关闭时 Ogg 容器（`.mgg`/`.mgg0`/`.mgg1`/`.qmcogg`/`.qmc2`）一律转 FLAC，格式下拉里也没有 ogg/opus；打开后原样输出 `.ogg`/`.opus` |
 | 转换完成后删除原文件 | 关 | 打开后每个成功的文件把源文件移进废纸篓（可恢复） |
+| 深色模式 | 跟随系统 | 勾上立即切深色并记住；取消回浅色。没手动动过时跟随系统外观 |
 
-两项都存在 `~/Library/Application Support/QQMusicDecrypt/config.json`，下次启动保持；
-第一次打开界面会有「初次使用」小窗把这两项讲一遍。也可以用环境变量 `QQMUSIC_ALLOW_OGG=1` 临时覆盖。
+三项都存在 `~/Library/Application Support/QQMusicDecrypt/config.json`，下次启动保持；
+第一次打开界面会有「初次使用」小窗把前两项讲一遍。也可以用环境变量 `QQMUSIC_ALLOW_OGG=1` 临时覆盖。
 
 > 把 Ogg 转 FLAC **不会提升音质**：Vorbis 是有损压缩，转无损只是换容器，体积会涨十几倍
 > （实测 3 秒 Ogg 约 9.8KB → FLAC 约 154KB）。转换失败的文件直接记 FAIL，绝不退回写 `.ogg`。
