@@ -35,32 +35,45 @@ jobs:
 
       - name: Install ffmpeg (static Intel build, fallback brew)
         shell: bash
+        # evermeet.cx 偶发卡住（曾 30+ 分钟无响应），整步限时，超时即失败而不是干耗
+        timeout-minutes: 14
         run: |
           set -euo pipefail
           mkdir -p bin
 
           # Homebrew 在 macos-15-intel runner 上反复卡在拉 bottle（曾卡 40 分钟），
-          # 优先用 evermeet.cx 的 x86_64 静态构建：单文件、无第三方 dylib 依赖，下载即用
-          use_static() {
+          # 依次尝试：evermeet.cx 静态版（版本新）→ GitHub 镜像上的 ffmpeg-static（走 fastgit.cc，国内稳）→ brew 兜底
+          use_evermeet() {
             local PAGE FF_ZIP FP_ZIP
-            PAGE="$(curl -fsSL --max-time 60 --retry 2 https://evermeet.cx/ffmpeg/)"
+            PAGE="$(curl -fsSL --max-time 40 --retry 1 https://evermeet.cx/ffmpeg/)" || return 1
             FF_ZIP="$(printf '%s' "$PAGE" | grep -oE 'ffmpeg-[0-9]+\.[0-9]+(\.[0-9]+)?\.zip' | head -1)"
             FP_ZIP="$(printf '%s' "$PAGE" | grep -oE 'ffprobe-[0-9]+\.[0-9]+(\.[0-9]+)?\.zip' | head -1)"
             FF_ZIP="${FF_ZIP:-ffmpeg-9.1.zip}"
             FP_ZIP="${FP_ZIP:-ffprobe-9.1.zip}"
-            echo "ffmpeg zip=$FF_ZIP  ffprobe zip=$FP_ZIP"
-            curl -fsSL --max-time 240 --retry 2 -o /tmp/ffmpeg.zip "https://evermeet.cx/ffmpeg/$FF_ZIP"
-            curl -fsSL --max-time 240 --retry 2 -o /tmp/ffprobe.zip "https://evermeet.cx/ffmpeg/$FP_ZIP"
+            echo "evermeet zip=$FF_ZIP  ffprobe zip=$FP_ZIP"
+            curl -fsSL --max-time 150 --retry 1 -o /tmp/ffmpeg.zip "https://evermeet.cx/ffmpeg/$FF_ZIP" || return 1
+            curl -fsSL --max-time 150 --retry 1 -o /tmp/ffprobe.zip "https://evermeet.cx/ffmpeg/$FP_ZIP" || return 1
             unzip -o -q /tmp/ffmpeg.zip -d bin
             unzip -o -q /tmp/ffprobe.zip -d bin
             chmod +x bin/ffmpeg bin/ffprobe
             [ -x bin/ffmpeg ] && [ -x bin/ffprobe ]
           }
 
-          if use_static; then
-            echo "静态 ffmpeg 就绪"
+          use_github_static() {
+            local BASE="https://fastgit.cc/https://github.com/eugeneware/ffmpeg-static/releases/download/b6.0"
+            echo "evermeet 不可用，改从 GitHub 镜像取 ffmpeg-static"
+            curl -fsSL --max-time 240 --retry 1 -o bin/ffmpeg "$BASE/ffmpeg-darwin-x64" || return 1
+            curl -fsSL --max-time 240 --retry 1 -o bin/ffprobe "$BASE/ffprobe-darwin-x64" || return 1
+            chmod +x bin/ffmpeg bin/ffprobe
+            [ -x bin/ffmpeg ] && [ -x bin/ffprobe ]
+          }
+
+          if use_evermeet; then
+            echo "静态 ffmpeg 就绪（evermeet.cx）"
+          elif use_github_static; then
+            echo "静态 ffmpeg 就绪（GitHub 镜像 ffmpeg-static b6.0）"
           else
-            echo "静态下载失败，回退 Homebrew"
+            echo "静态版都失败，回退 Homebrew"
             rm -f bin/ffmpeg bin/ffprobe
             HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
           fi
