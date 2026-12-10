@@ -2827,6 +2827,7 @@ RELEASE_LATEST_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/lates
 RELEASE_PAGE = f"https://github.com/{GITHUB_REPO}/releases/latest"
 # GitHub 直连在国内经常断流，下载时按顺序套这些前缀重试（末尾空串=直连）
 UPDATE_MIRRORS = (
+    "https://fastgit.cc/",
     "https://gh-proxy.com/",
     "https://ghfast.top/",
     "https://github.moeyy.xyz/",

@@ -130,7 +130,7 @@ cd ~/Downloads/qqmusic-decrypt-macos-x86_64      # 允许 Ogg 版是 -ogg 结尾
 **检查更新**：按钮行右侧显示当前版本号（如 `v1.3.0`）、一个「启动时检查更新」勾选框（默认关闭）
 和「检查更新」按钮。勾上后每次启动检查一次，手动点也随时能查。发现新版本会弹窗询问，
 确认后**下载到 `~/Downloads`** 并提示你解压替换（不会自动覆盖正在运行的 `.app`）。
-下载走国内 GitHub 镜像（`gh-proxy.com` 优先，失败自动换其他镜像再退直连），不需要代理。
+下载走国内 GitHub 镜像（`fastgit.cc` 优先，失败自动换 `gh-proxy.com` 等镜像再退直连），不需要代理。
 
 **自动清理旧版残留**：v1.1.0 发布的是单文件二进制（`qqmusic-decrypt-mac`、`qqmusic-decrypt-mac-simple`，
 在 `~/Library/QQMusicDecrypted/` 里）。新版启动时会把这些遗留文件**移进废纸篓**（不硬删，可恢复），

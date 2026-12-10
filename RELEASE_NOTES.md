@@ -34,7 +34,7 @@ cd ~/Downloads/qqmusic-decrypt-macos-x86_64      # 允许 Ogg 版是 -ogg 结尾
   `~/Library/Containers/com.tencent.QQMusicMac/Data/Library/Application Support/QQMusicMac/iQmc`。
   从 QQ 音乐下过歌的机器，打开就能直接点「开始解密」。
 - **检查更新**：按钮行右侧新增版本号、`启动时检查更新` 勾选框（默认关闭）和 `检查更新` 按钮。
-  走国内 GitHub 镜像（`gh-proxy.com` 优先，失败自动切换镜像后回退直连），不挂代理也能查。
+  走国内 GitHub 镜像（`fastgit.cc` 优先，失败自动换 `gh-proxy.com` / `ghfast.top` / `github.moeyy.xyz`，最后回退直连），不挂代理也能查。
   发现新版本会先询问，确认后把对应 zip 下载到 `~/Downloads`，再提示你解压替换——
   运行中的 `.app` 不能被自己覆盖，所以不做静默自替换。下载先写 `.part`，完成才改名。
 - **自动清理 v1.1.0 遗留二进制**：`~/Library/QQMusicDecrypted/` 下的
