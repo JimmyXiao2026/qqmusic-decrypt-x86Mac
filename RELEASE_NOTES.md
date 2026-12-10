@@ -28,12 +28,10 @@ cd ~/Downloads/qqmusic-decrypt-macos-x86_64      # 允许 Ogg 版是 -ogg 结尾
 > （实测 3 秒 Ogg 约 9.8KB → FLAC 约 154KB）。转换失败的文件直接记 FAIL，绝不退回写 `.ogg`。
 > MP3 与 FLAC 源两种版本都是原样输出，不会转码。
 
-## v1.3.1 修复（同步上游 dylan121322/qqmusic-decrypt）
-
-- **同名不同版本被误判成同一首而跳过**：以前按 `name` 命名并只比文件名，“我们在场”和“我们在场 (和声伴奏)”会撞成同一个文件、第二首直接被当成已存在跳过。现在改用接口 `title` 命名（带 Live / 伴奏 / 和声伴奏等标记），并给下载文件写入 `qqmusic_songmid` 指纹标签；重跑时读标签在下载前就判定同一首，同名不同版本自动另存 `xxx (2).flac`，绝不覆盖。老版本留下的无指纹文件在文件名有歧义时，下载后比对解码 PCM 的 MD5 确证，确证同曲会补写指纹。
-- **子进程按 UTF-8 解码**：Windows 非中文 locale（如 cp1252）下 ffprobe 输出的中文标签解码会抛异常，导致读不到指纹、误判成新文件。现在 ffprobe/ffmpeg 子进程统一 `encoding="utf-8", errors="replace"`。
-
 ## v1.3.0 新增
+
+- **同名不同版本不再被误判成同一首而跳过**（同步上游 dylan121322/qqmusic-decrypt）：以前按 `name` 命名并只比文件名，“我们在场”和“我们在场 (和声伴奏)”会撞成同一个文件、第二首直接被当成已存在跳过。现在改用接口 `title` 命名（带 Live / 伴奏 / 和声伴奏等标记），并给下载文件写入 `qqmusic_songmid` 指纹标签；重跑时读标签在下载前就判定同一首，同名不同版本自动另存 `xxx (2).flac`，绝不覆盖。老版本留下的无指纹文件在文件名有歧义时，下载后比对解码 PCM 的 MD5 确证，确证同曲会补写指纹。
+- **子进程统一按 UTF-8 解码**：Windows 非中文 locale（如 cp1252）下 ffprobe 输出的中文标签解码会抛异常，导致读不到指纹、误判成新文件。现在 ffprobe / ffmpeg 子进程一律 `encoding="utf-8", errors="replace"`。
 
 - **自动扫描 QQ 音乐缓存**：界面打开时「音乐目录」的默认值按「`.app` 所在目录（且有受保护文件）→ QQ 音乐 iQmc 缓存 → 当前目录 → 家目录」顺序取；输入框右侧新增「QQ缓存」按钮，一键填入
   `~/Library/Containers/com.tencent.QQMusicMac/Data/Library/Application Support/QQMusicMac/iQmc`。

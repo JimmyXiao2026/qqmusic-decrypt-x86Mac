@@ -3134,7 +3134,7 @@ def run_simple_mode(opts: argparse.Namespace) -> int:
 # 版本 / 自动更新 / 遗留文件清理
 # ----------------------------------------------------------------------------
 
-APP_VERSION = "1.3.1"
+APP_VERSION = "1.3.0"
 GITHUB_REPO = "JimmyXiao2026/qqmusic-decrypt-x86Mac"
 RELEASE_LATEST_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASE_PAGE = f"https://github.com/{GITHUB_REPO}/releases/latest"
