@@ -45,7 +45,7 @@ jobs:
           # → evermeet.cx（会 429 限流）→ brew 兜底
           grab_github_static() {
             local BASE="$1" tag="$2"
-            echo "尝试 ffmpeg-static（$tag）：$BASE"
+            echo "尝试 ffmpeg-static（${tag}）：$BASE"
             rm -f bin/ffmpeg bin/ffprobe
             curl -fsSL --max-time 100 --retry 2 --retry-delay 2 -o bin/ffmpeg "$BASE/ffmpeg-darwin-x64" || return 1
             curl -fsSL --max-time 100 --retry 2 --retry-delay 2 -o bin/ffprobe "$BASE/ffprobe-darwin-x64" || return 1
@@ -73,11 +73,11 @@ jobs:
 
           TAG="b6.0"
           if grab_github_static "https://github.com/eugeneware/ffmpeg-static/releases/download/$TAG" "GitHub 直连"; then
-            echo "静态 ffmpeg 就绪（GitHub 直连 ffmpeg-static $TAG）"
+            echo "静态 ffmpeg 就绪（GitHub 直连 ffmpeg-static ${TAG}）"
           elif grab_github_static "https://fastgit.cc/https://github.com/eugeneware/ffmpeg-static/releases/download/$TAG" "fastgit 镜像"; then
-            echo "静态 ffmpeg 就绪（fastgit 镜像 ffmpeg-static $TAG）"
+            echo "静态 ffmpeg 就绪（fastgit 镜像 ffmpeg-static ${TAG}）"
           elif use_evermeet; then
-            echo "静态 ffmpeg 就绪（evermeet.cx）"
+            echo "静态 ffmpeg 就绪（evermeet）"
           else
             echo "静态版都失败，回退 Homebrew"
             rm -f bin/ffmpeg bin/ffprobe
@@ -308,12 +308,12 @@ jobs:
           set -euo pipefail
           # 已存在同名 Release 时先删掉，保证资产是最新构建
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG 已存在，先删除"
+            echo "Release ${TAG} 已存在，先删除"
             gh release delete "$TAG" --yes --cleanup-tag
           fi
           gh release create "$TAG" \
             --target "$GITHUB_SHA" \
-            --title "QQ音乐解密 macOS Intel $TAG" \
+            --title "QQ音乐解密 macOS Intel ${TAG}" \
             --notes-file RELEASE_NOTES.md \
             release/qqmusic-decrypt-macos-x86_64.zip \
             release/SHA256SUMS.txt
