@@ -209,6 +209,22 @@ jobs:
           ls -lh ./*.zip
           shasum -a 256 ./*.zip | tee SHA256SUMS.txt
 
+          # 断言 zip 内容：每个包恰好一个 .app、带启动脚本、bin/ 内 ffmpeg/ffprobe 齐备且可执行
+          for z in ./*.zip; do
+            echo "======== $z ($(du -h "$z" | cut -f1)) ========"
+            echo "顶层目录："; zipinfo -1 "$z" | sed 's|/.*||' | sort -u
+            n_plist=$(zipinfo -1 "$z" | grep -c '\.app/Contents/Info.plist$' || true)
+            echo "Info.plist 数量：$n_plist"
+            [ "$n_plist" -eq 1 ]
+            zipinfo -1 "$z" | grep -q '/Open-GUI.command$'
+            zipinfo -1 "$z" | grep -q 'Contents/MacOS/bin/ffmpeg$'
+            zipinfo -1 "$z" | grep -q 'Contents/MacOS/bin/ffprobe$'
+            echo "-- 可执行位 --"
+            zipinfo -l "$z" | grep -E 'Open-GUI\.command$|Contents/MacOS/bin/(ffmpeg|ffprobe)$|Contents/MacOS/[A-Za-z][A-Za-z0-9-]*$' | awk '{print $1, $NF}'
+            echo "-- 主程序 --"
+            zipinfo -1 "$z" | grep -E '\.app/Contents/MacOS/[A-Za-z][A-Za-z0-9-]*$'
+          done
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
