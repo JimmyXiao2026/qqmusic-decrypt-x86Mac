@@ -170,6 +170,21 @@ jobs:
           "$PWD/bin/ffmpeg" -version | head -1
           QQMUSIC_FFMPEG="$PWD/bin/ffmpeg" arch -x86_64 dist/qqmusic-decrypt-mac-simple --self-test
 
+      - name: Compare app bundles (tk must exist in both)
+        shell: bash
+        run: |
+          set -euo pipefail
+          for a in dist/QQMusicDecrypt-UI.app dist/QQMusicDecrypt-UI-Ogg.app; do
+            echo "==== $a ===="
+            du -sh "$a" "$a/Contents/Frameworks" "$a/Contents/MacOS" 2>/dev/null || true
+            echo "-- 文件数 --"
+            find "$a" -type f | wc -l
+            echo "-- tkinter / Tcl-Tk 运行时 --"
+            find "$a" \( -name '_tkinter*.so' -o -name 'libtk*' -o -name 'libtcl*' -o -name 'tcl*' \) -maxdepth 7 | head -12
+            find "$a" -name '*tkinter*' | grep -q . || { echo "缺 tkinter：$a"; exit 1; }
+            find "$a" \( -name 'libtk*' -o -name 'libtcl*' \) | grep -q . || { echo "缺 Tcl/Tk 库：$a"; exit 1; }
+          done
+
       - name: Package release zips (strict + allow-ogg)
         shell: bash
         run: |
